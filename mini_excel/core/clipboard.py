@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, timedelta
+import re
 from typing import TYPE_CHECKING
 
-from mini_excel.core.cell import Cell, CellDataType
+from mini_excel.core.cell import Cell, CellDataType, format_scalar_value
 from mini_excel.core.formula_parser import shift_formula_by_offset
 
 if TYPE_CHECKING:
@@ -224,3 +226,226 @@ def move_range(
     s_idx = workbook.active_sheet_index if sheet_index is None else sheet_index
     buf = cut_range(workbook, src_r1, src_c1, src_r2, src_c2, sheet_index=s_idx)
     return paste_clipboard(workbook, buf, dst_r1, dst_c1, sheet_index=s_idx)
+
+
+_TRAILING_INT_RE = re.compile(r"^(.*?)(\d+)$")
+
+
+def _normalize_number(value: float, prefer_int: bool) -> int | float:
+    rounded = round(value, 12)
+    if prefer_int and float(rounded).is_integer():
+        return int(round(rounded))
+    if float(rounded).is_integer():
+        return int(round(rounded))
+    return rounded
+
+
+def _is_numeric_cell(cell: Cell | None) -> bool:
+    return (
+        cell is not None
+        and cell.data_type == CellDataType.NUMBER
+        and isinstance(cell.value, (int, float))
+        and not isinstance(cell.value, bool)
+    )
+
+
+def _is_date_cell(cell: Cell | None) -> bool:
+    return (
+        cell is not None
+        and cell.data_type == CellDataType.DATE
+        and isinstance(cell.value, date)
+    )
+
+
+def _build_autofill_cell(
+    src_cells: list[tuple[int, int, Cell | None]],
+    dst_r: int,
+    dst_c: int,
+    step_offset: int,
+    *,
+    copy_only: bool = False,
+) -> Cell | None:
+    """Calcule la cellule cible à l'étape `step_offset` (>0 vers bas/droite, <0 vers haut/gauche)."""
+    m = len(src_cells)
+    if m == 0 or all(c is None or c.is_empty() for _, _, c in src_cells):
+        return None
+
+    idx = (step_offset - 1) % m if step_offset > 0 else step_offset % m
+    tmpl_r, tmpl_c, tmpl = src_cells[idx]
+    if tmpl is None or tmpl.is_empty():
+        return None
+
+    cloned = tmpl.clone()
+    row_delta = dst_r - tmpl_r
+    col_delta = dst_c - tmpl_c
+
+    if copy_only:
+        if cloned.data_type == CellDataType.FORMULA and isinstance(cloned.raw_value, str):
+            cloned.raw_value = shift_formula_by_offset(cloned.raw_value, row_delta, col_delta)
+        return cloned
+
+    # Série numérique (1 cellule -> +1 par pas ; 2+ cellules -> pas arithmétique détecté)
+    if all(_is_numeric_cell(c) for _, _, c in src_cells):
+        nums = [float(c.value) for _, _, c in src_cells if c is not None and isinstance(c.value, (int, float))]
+        prefer_int = all(
+            c is not None and isinstance(c.value, int) and not isinstance(c.value, bool)
+            for _, _, c in src_cells
+        )
+        if m == 1:
+            step = 1.0
+            base = nums[0]
+            new_val = _normalize_number(base + step * step_offset, prefer_int)
+        else:
+            step = (nums[-1] - nums[0]) / (m - 1)
+            anchor = nums[-1] if step_offset > 0 else nums[0]
+            new_val = _normalize_number(anchor + step * step_offset, prefer_int and float(step).is_integer())
+        cloned.raw_value = new_val
+        cloned.value = new_val
+        cloned.data_type = CellDataType.NUMBER
+        return cloned
+
+    # Série de dates (1 cellule -> +1 jour ; 2+ cellules -> pas détecté en jours)
+    if all(_is_date_cell(c) for _, _, c in src_cells):
+        dates = [c.value for _, _, c in src_cells if c is not None and isinstance(c.value, date)]
+        if m == 1:
+            day_step = 1
+            anchor_date = dates[0]
+        else:
+            day_step = round((dates[-1] - dates[0]).days / (m - 1))
+            anchor_date = dates[-1] if step_offset > 0 else dates[0]
+        new_date = anchor_date + timedelta(days=day_step * step_offset)
+        cloned.raw_value = new_date
+        cloned.value = new_date
+        cloned.data_type = CellDataType.DATE
+        return cloned
+
+    # Formule : recopie avec décalage des références relatives
+    if cloned.data_type == CellDataType.FORMULA and isinstance(cloned.raw_value, str):
+        cloned.raw_value = shift_formula_by_offset(cloned.raw_value, row_delta, col_delta)
+        return cloned
+
+    # Texte suffixé par un nombre (ex: "Ligne 1" -> "Ligne 2") pour source unitaire
+    if m == 1 and cloned.data_type == CellDataType.TEXT and isinstance(cloned.value, str):
+        match = _TRAILING_INT_RE.match(cloned.value)
+        if match:
+            prefix, digits = match.groups()
+            next_num = int(digits) + step_offset
+            if next_num >= 0:
+                formatted = str(next_num).zfill(len(digits)) if digits.startswith("0") else str(next_num)
+                new_text = f"{prefix}{formatted}"
+                cloned.raw_value = new_text
+                cloned.value = new_text
+                return cloned
+
+    return cloned
+
+
+def autofill_range(
+    workbook: Workbook,
+    src_r1: int,
+    src_c1: int,
+    src_r2: int,
+    src_c2: int,
+    dst_r1: int,
+    dst_c1: int,
+    dst_r2: int,
+    dst_c2: int,
+    *,
+    sheet_index: int | None = None,
+    copy_only: bool = False,
+) -> list[tuple[int, int]]:
+    """Remplit automatiquement une plage étendue depuis la sélection source.
+
+    - Pour une cellule numérique (ex. 1), tirer vers le bas ou la droite ajoute +1 à chaque cellule.
+    - Pour 2+ cellules numériques, prolonge le pas arithmétique détecté.
+    - Pour des dates, incrémente par jour (ou pas détecté).
+    - Pour des formules, recopie en décalant les références relatives.
+    """
+    s_idx = workbook.active_sheet_index if sheet_index is None else sheet_index
+    sheet = workbook.sheets[s_idx]
+
+    sr1, sr2 = min(src_r1, src_r2), max(src_r1, src_r2)
+    sc1, sc2 = min(src_c1, src_c2), max(src_c1, src_c2)
+    dr1, dr2 = min(dst_r1, dst_r2), max(dst_r1, dst_r2)
+    dc1, dc2 = min(dst_c1, dst_c2), max(dst_c1, dst_c2)
+
+    touched: list[tuple[int, int]] = []
+
+    if dr2 > sr2 and dr1 == sr1 and dc1 == sc1 and dc2 == sc2:
+        # Extension vers le bas
+        for c in range(sc1, sc2 + 1):
+            src_cells = [(r, c, sheet.get_cell(r, c)) for r in range(sr1, sr2 + 1)]
+            for step, r in enumerate(range(sr2 + 1, dr2 + 1), start=1):
+                new_cell = _build_autofill_cell(src_cells, r, c, step, copy_only=copy_only)
+                sheet.set_cell(r, c, new_cell)
+                touched.append((r, c))
+    elif dr1 < sr1 and dr2 == sr2 and dc1 == sc1 and dc2 == sc2:
+        # Extension vers le haut
+        for c in range(sc1, sc2 + 1):
+            src_cells = [(r, c, sheet.get_cell(r, c)) for r in range(sr1, sr2 + 1)]
+            for step, r in enumerate(range(sr1 - 1, dr1 - 1, -1), start=1):
+                new_cell = _build_autofill_cell(src_cells, r, c, -step, copy_only=copy_only)
+                sheet.set_cell(r, c, new_cell)
+                touched.append((r, c))
+    elif dc2 > sc2 and dc1 == sc1 and dr1 == sr1 and dr2 == sr2:
+        # Extension vers la droite
+        for r in range(sr1, sr2 + 1):
+            src_cells = [(r, c, sheet.get_cell(r, c)) for c in range(sc1, sc2 + 1)]
+            for step, c in enumerate(range(sc2 + 1, dc2 + 1), start=1):
+                new_cell = _build_autofill_cell(src_cells, r, c, step, copy_only=copy_only)
+                sheet.set_cell(r, c, new_cell)
+                touched.append((r, c))
+    elif dc1 < sc1 and dc2 == sc2 and dr1 == sr1 and dr2 == sr2:
+        # Extension vers la gauche
+        for r in range(sr1, sr2 + 1):
+            src_cells = [(r, c, sheet.get_cell(r, c)) for c in range(sc1, sc2 + 1)]
+            for step, c in enumerate(range(sc1 - 1, dc1 - 1, -1), start=1):
+                new_cell = _build_autofill_cell(src_cells, r, c, -step, copy_only=copy_only)
+                sheet.set_cell(r, c, new_cell)
+                touched.append((r, c))
+
+    if touched:
+        workbook.recalculate_all()
+        workbook.modified = True
+    return sorted(touched)
+
+
+def preview_autofill_last_value(
+    sheet: Worksheet,
+    src_r1: int,
+    src_c1: int,
+    src_r2: int,
+    src_c2: int,
+    dst_r1: int,
+    dst_c1: int,
+    dst_r2: int,
+    dst_c2: int,
+    *,
+    copy_only: bool = False,
+) -> str | None:
+    """Retourne un aperçu texte de la dernière valeur générée lors du glissement."""
+    sr1, sr2 = min(src_r1, src_r2), max(src_r1, src_r2)
+    sc1, sc2 = min(src_c1, src_c2), max(src_c1, src_c2)
+    dr1, dr2 = min(dst_r1, dst_r2), max(dst_r1, dst_r2)
+    dc1, dc2 = min(dst_c1, dst_c2), max(dst_c1, dst_c2)
+
+    cell: Cell | None = None
+    if dr2 > sr2 and dr1 == sr1 and dc1 == sc1 and dc2 == sc2:
+        src_cells = [(r, sc1, sheet.get_cell(r, sc1)) for r in range(sr1, sr2 + 1)]
+        cell = _build_autofill_cell(src_cells, dr2, sc1, dr2 - sr2, copy_only=copy_only)
+    elif dr1 < sr1 and dr2 == sr2 and dc1 == sc1 and dc2 == sc2:
+        src_cells = [(r, sc1, sheet.get_cell(r, sc1)) for r in range(sr1, sr2 + 1)]
+        cell = _build_autofill_cell(src_cells, dr1, sc1, -(sr1 - dr1), copy_only=copy_only)
+    elif dc2 > sc2 and dc1 == sc1 and dr1 == sr1 and dr2 == sr2:
+        src_cells = [(sr1, c, sheet.get_cell(sr1, c)) for c in range(sc1, sc2 + 1)]
+        cell = _build_autofill_cell(src_cells, sr1, dc2, dc2 - sc2, copy_only=copy_only)
+    elif dc1 < sc1 and dc2 == sc2 and dr1 == sr1 and dr2 == sr2:
+        src_cells = [(sr1, c, sheet.get_cell(sr1, c)) for c in range(sc1, sc2 + 1)]
+        cell = _build_autofill_cell(src_cells, sr1, dc1, -(sc1 - dc1), copy_only=copy_only)
+
+    if cell is None:
+        return None
+    if cell.data_type == CellDataType.FORMULA:
+        return str(cell.raw_value)
+    return format_scalar_value(cell.value)
+

@@ -5,6 +5,7 @@ Compatible avec pytest et python3 -m unittest.
 
 from __future__ import annotations
 
+from datetime import date
 import json
 import os
 from pathlib import Path
@@ -12,11 +13,13 @@ import tempfile
 import unittest
 
 from mini_excel.core.clipboard import (
+    autofill_range,
     copy_range,
     cut_range,
     move_range,
     paste_clipboard,
     paste_tsv_text,
+    preview_autofill_last_value,
 )
 from mini_excel.core.formula_parser import shift_formula_by_offset
 from mini_excel.core.history import HistoryManager
@@ -191,6 +194,57 @@ class TestMergedCellsAndAutosave(unittest.TestCase):
             new_mgr.clear_recovery()
             self.assertFalse(new_mgr.recovery_path.exists())
             self.assertFalse(new_mgr.meta_path.exists())
+
+
+class TestAutofillSeries(unittest.TestCase):
+    def test_autofill_single_number_down_increments_by_one(self) -> None:
+        wb = Workbook("Série")
+        wb.set_cell_input(1, 0, 1)  # A2 = 1
+        wb.apply_style([(1, 0)], bold=True)
+
+        self.assertEqual(
+            preview_autofill_last_value(wb.active_sheet, 1, 0, 1, 0, 1, 0, 7, 0),
+            "7",
+        )
+        touched = autofill_range(wb, 1, 0, 1, 0, 1, 0, 7, 0)
+        self.assertEqual(touched, [(2, 0), (3, 0), (4, 0), (5, 0), (6, 0), (7, 0)])
+        values = [wb.active_sheet.get_cell(r, 0).value for r in range(1, 8)]
+        self.assertEqual(values, [1, 2, 3, 4, 5, 6, 7])
+        self.assertTrue(wb.active_sheet.get_cell(7, 0).style.get("bold"))
+
+    def test_autofill_copy_only_and_multi_cell_step(self) -> None:
+        wb = Workbook("Pas")
+        wb.set_cell_input(0, 0, 5)
+        autofill_range(wb, 0, 0, 0, 0, 0, 0, 3, 0, copy_only=True)
+        self.assertEqual([wb.active_sheet.get_cell(r, 0).value for r in range(4)], [5, 5, 5, 5])
+
+        wb.set_cell_input(0, 1, 2)
+        wb.set_cell_input(1, 1, 4)
+        autofill_range(wb, 0, 1, 1, 1, 0, 1, 4, 1)
+        self.assertEqual([wb.active_sheet.get_cell(r, 1).value for r in range(5)], [2, 4, 6, 8, 10])
+
+    def test_autofill_dates_text_formulas_and_directions(self) -> None:
+        wb = Workbook("Types")
+        wb.set_cell_input(0, 0, "2026-01-01")
+        autofill_range(wb, 0, 0, 0, 0, 0, 0, 2, 0)
+        self.assertEqual(
+            [wb.active_sheet.get_cell(r, 0).value for r in range(3)],
+            [date(2026, 1, 1), date(2026, 1, 2), date(2026, 1, 3)],
+        )
+
+        wb.set_cell_input(0, 1, "Ligne 1")
+        autofill_range(wb, 0, 1, 0, 1, 0, 1, 0, 3)  # vers la droite
+        self.assertEqual(
+            [wb.active_sheet.get_display_text(0, c) for c in range(1, 4)],
+            ["Ligne 1", "Ligne 2", "Ligne 3"],
+        )
+
+        wb.set_cell_input(0, 4, 10)
+        wb.set_cell_input(1, 4, 20)
+        wb.set_cell_input(0, 5, "=E1*2")
+        autofill_range(wb, 0, 5, 0, 5, 0, 5, 1, 5)
+        self.assertEqual(wb.active_sheet.get_edit_text(1, 5), "=E2*2")
+        self.assertEqual(wb.active_sheet.get_cell(1, 5).value, 40)
 
 
 if __name__ == "__main__":

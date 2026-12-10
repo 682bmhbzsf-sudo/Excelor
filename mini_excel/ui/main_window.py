@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QColor, QFont, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -27,6 +27,7 @@ from mini_excel.charts.chart_manager import ChartSpec, build_chart_spec_from_sel
 from mini_excel.core.cell import CellDataType, FormulaError
 from mini_excel.core.clipboard import (
     ClipboardBuffer,
+    autofill_range,
     copy_range,
     cut_range,
     move_range,
@@ -291,6 +292,11 @@ class MainWindow(QMainWindow):
         self.action_paste.setShortcut(QKeySequence.StandardKey.Paste)
         self.action_paste.triggered.connect(self._paste_at_selection)
         edit_menu.addAction(self.action_paste)
+
+        self.action_fill_down = QAction("Incrémenter vers le bas (+1)", self)
+        self.action_fill_down.setShortcut(QKeySequence("Ctrl+D"))
+        self.action_fill_down.triggered.connect(self._fill_down_selection)
+        edit_menu.addAction(self.action_fill_down)
 
         edit_menu.addSeparator()
 
@@ -629,6 +635,8 @@ class MainWindow(QMainWindow):
         self.view.insertColRequested.connect(self._insert_col_at_cursor)
         self.view.deleteColRequested.connect(self._delete_col_at_cursor)
         self.view.rangeMoveRequested.connect(self._move_range_by_drag)
+        self.view.fillRangeRequested.connect(self._autofill_range_by_drag)
+        self.view.fillDownRequested.connect(self._fill_down_selection)
 
         self.formula_bar.commitRequested.connect(self._on_formula_bar_commit)
         self.formula_bar.cancelRequested.connect(lambda: self.view.setFocus())
@@ -1347,6 +1355,72 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             f"Plage déplacée vers {cell_ref(dst_r1, dst_c1)}.", 3000
         )
+
+    def _autofill_range_by_drag(
+        self,
+        src_r1: int,
+        src_c1: int,
+        src_r2: int,
+        src_c2: int,
+        dst_r1: int,
+        dst_c1: int,
+        dst_r2: int,
+        dst_c2: int,
+        copy_only: bool = False,
+    ) -> None:
+        self.history.record(
+            self.workbook,
+            "Recopier la série" if copy_only else "Incrémenter / recopier",
+        )
+        touched = autofill_range(
+            self.workbook,
+            src_r1,
+            src_c1,
+            src_r2,
+            src_c2,
+            dst_r1,
+            dst_c1,
+            dst_r2,
+            dst_c2,
+            copy_only=copy_only,
+        )
+        if not touched:
+            self.history.undo(self.workbook)
+            return
+
+        self._autosave_dirty = True
+        self.model.refresh_all()
+        sel_model = self.view.selectionModel()
+        if sel_model is not None:
+            tl = self.model.index(dst_r1, dst_c1)
+            br = self.model.index(dst_r2, dst_c2)
+            sel_model.setCurrentIndex(
+                tl,
+                QItemSelectionModel.SelectionFlag.ClearAndSelect,
+            )
+            sel_model.select(
+                QItemSelection(tl, br),
+                QItemSelectionModel.SelectionFlag.ClearAndSelect,
+            )
+        self.chart_panel.refresh()
+        self._update_undo_redo_actions()
+        self._update_window_title()
+        r, c = self.workbook.active_sheet.active_cell
+        self._on_active_cell_changed(r, c)
+        self.statusBar().showMessage(
+            f"Série étendue : {cell_ref(dst_r1, dst_c1)}:{cell_ref(dst_r2, dst_c2)}.",
+            3500,
+        )
+
+    def _fill_down_selection(self) -> None:
+        r1, c1, r2, c2 = self.view.selected_bounding_box()
+        if r2 <= r1:
+            self.statusBar().showMessage(
+                "Tirez la poignée bleue en bas à droite de la cellule (ou sélectionnez plusieurs lignes + Ctrl+D).",
+                4500,
+            )
+            return
+        self._autofill_range_by_drag(r1, c1, r1, c2, r1, c1, r2, c2, False)
 
     def _merge_selected_cells(self) -> None:
         r1, c1, r2, c2 = self.view.selected_bounding_box()

@@ -4,12 +4,14 @@ from .calculation import CalculationEngine
 from .cell import Cell, CellDataType, FormulaError, parse_input_value
 from .clipboard import (
     ClipboardBuffer,
+    autofill_range,
     cells_to_tsv,
     copy_range,
     cut_range,
     move_range,
     paste_clipboard,
     paste_tsv_text,
+    preview_autofill_last_value,
 )
 from .conditional_format import (
     VALID_CF_OPERATORS,
@@ -63,6 +65,7 @@ __all__ = [
     "Worksheet",
     "analyze_formula_cursor",
     "apply_column_filter",
+    "autofill_range",
     "cell_ref",
     "cells_to_tsv",
     "clear_all_filters",
@@ -80,6 +83,7 @@ __all__ = [
     "parse_input_value",
     "paste_clipboard",
     "paste_tsv_text",
+    "preview_autofill_last_value",
     "recompute_hidden_rows",
     "remove_duplicate_rows",
     "shift_formula_by_offset",
