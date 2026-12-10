@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .cell import Cell, CellDataType
+from .conditional_format import ConditionalRule
 from .formula_parser import shift_formula_references
+
+if TYPE_CHECKING:
+    from mini_excel.charts.chart_manager import ChartSpec
 
 
 class Worksheet:
@@ -34,6 +38,10 @@ class Worksheet:
         self.col_widths: dict[int, int] = {}
         self.row_heights: dict[int, int] = {}
         self.active_cell: tuple[int, int] = (0, 0)
+        self.charts: list[ChartSpec] = []
+        self.conditional_formats: list[ConditionalRule] = []
+        self.column_filters: dict[int, dict[str, Any]] = {}
+        self.hidden_rows: set[int] = set()
 
     def _validate_coords(self, row: int, col: int) -> None:
         if row < 0 or col < 0:
@@ -289,4 +297,14 @@ class Worksheet:
         copied.col_widths = dict(self.col_widths)
         copied.row_heights = dict(self.row_heights)
         copied.active_cell = self.active_cell
+        from mini_excel.charts.chart_manager import ChartSpec
+
+        copied.charts = [ChartSpec.from_dict(ch.to_dict()) for ch in self.charts]
+        copied.conditional_formats = [
+            ConditionalRule.from_dict(r.to_dict()) for r in self.conditional_formats
+        ]
+        copied.column_filters = {
+            k: dict(v) for k, v in self.column_filters.items()
+        }
+        copied.hidden_rows = set(self.hidden_rows)
         return copied

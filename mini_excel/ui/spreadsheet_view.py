@@ -137,6 +137,25 @@ class SpreadsheetView(QTableView):
             return [(current.row(), current.column())]
         return []
 
+    def selected_bounding_box(self) -> tuple[int, int, int, int]:
+        """Retourne (r1, c1, r2, c2) englobant la sélection courante."""
+        coords = self.selected_coords()
+        if not coords:
+            return (0, 0, 0, 0)
+        return (
+            min(r for r, _ in coords),
+            min(c for _, c in coords),
+            max(r for r, _ in coords),
+            max(c for _, c in coords),
+        )
+
+    def sync_hidden_rows(self, worksheet: Worksheet) -> None:
+        """Synchronise le masquage des lignes filtrées sur QTableView."""
+        max_row, _ = worksheet.used_bounds()
+        limit = max(max_row + 1, worksheet.row_count)
+        for r in range(limit):
+            self.setRowHidden(r, r in worksheet.hidden_rows)
+
     def clear_selection(self) -> bool:
         """Efface le contenu des cellules sélectionnées."""
         model = self.model()

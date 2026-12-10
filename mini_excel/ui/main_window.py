@@ -15,15 +15,25 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QSplitter,
     QToolBar,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
+from mini_excel.charts.chart_manager import ChartSpec, build_chart_spec_from_selection
 from mini_excel.core.cell import CellDataType, FormulaError
+from mini_excel.core.data_tools import (
+    apply_column_filter,
+    clear_all_filters,
+    distinct_column_values,
+    find_cells,
+    remove_duplicate_rows,
+    sort_worksheet_rows,
+)
 from mini_excel.core.style import CellStyle
-from mini_excel.core.workbook import Workbook, cell_ref
+from mini_excel.core.workbook import Workbook, cell_ref, col_index_to_letter
 from mini_excel.fileio.csv_handler import (
     CsvFormatError,
     export_sheet_to_csv,
@@ -44,7 +54,18 @@ from mini_excel.fileio.pdf_export import (
     print_sheet_dialog,
 )
 from mini_excel.fileio.xlsx_helpers import XlsxFormatError
-from mini_excel.ui.dialogs import CsvOptionsDialog, FormatCellsDialog, PrintSettingsDialog
+from mini_excel.ui.chart_panel import ChartPanel
+from mini_excel.ui.dialogs import (
+    ChartDialog,
+    ConditionalFormatDialog,
+    CsvOptionsDialog,
+    FilterDialog,
+    FindDialog,
+    FormatCellsDialog,
+    PrintSettingsDialog,
+    RemoveDuplicatesDialog,
+    SortDialog,
+)
 from mini_excel.ui.formula_bar import FormulaBar
 from mini_excel.ui.sheet_tabs import SheetTabBar
 from mini_excel.ui.spreadsheet_model import SpreadsheetModel
@@ -68,9 +89,14 @@ class MainWindow(QMainWindow):
         self.workbook = Workbook()
         self._syncing_format_actions = False
         self._print_settings = PrintSettings()
+        self._find_dialog: FindDialog | None = None
+        self._find_matches: list[tuple[int, int, int]] = []
+        self._find_cursor: int = -1
 
         self.model = SpreadsheetModel(self.workbook, self)
         self.view = SpreadsheetView(self.model, self)
+        self.chart_panel = ChartPanel(self)
+        self.chart_panel.setVisible(False)
         self.formula_bar = FormulaBar(self)
         self.sheet_tabs = SheetTabBar(self)
 
@@ -88,14 +114,19 @@ class MainWindow(QMainWindow):
             self._sync_after_workbook_change()
 
     def _setup_ui(self) -> None:
-        self.resize(1240, 780)
+        self.resize(1280, 800)
         central = QWidget(self)
         layout = QVBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
+        self.splitter = QSplitter(Qt.Orientation.Horizontal, central)
+        self.splitter.addWidget(self.view)
+        self.splitter.addWidget(self.chart_panel)
+        self.splitter.setSizes([880, 400])
+
         layout.addWidget(self.formula_bar)
-        layout.addWidget(self.view, stretch=1)
+        layout.addWidget(self.splitter, stretch=1)
         layout.addWidget(self.sheet_tabs)
         self.setCentralWidget(central)
 
@@ -233,9 +264,14 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.action_rename_sheet)
 
         edit_menu.addSeparator()
+        self.action_find = QAction("Rechercher...", self)
+        self.action_find.setShortcut(QKeySequence.StandardKey.Find)
+        self.action_find.triggered.connect(self._open_find_dialog)
+        edit_menu.addAction(self.action_find)
+
+        edit_menu.addSeparator()
         self._add_planned_action(edit_menu, "Annuler / Rétablir", "Étape 6")
         self._add_planned_action(edit_menu, "Copier / Couper / Coller", "Étape 6")
-        self._add_planned_action(edit_menu, "Rechercher", "Étape 5")
 
         # Menu Affichage
         view_menu = menubar.addMenu("&Affichage")
@@ -243,6 +279,11 @@ class MainWindow(QMainWindow):
         self.action_toggle_formula_bar.setChecked(True)
         self.action_toggle_formula_bar.toggled.connect(self.formula_bar.setVisible)
         view_menu.addAction(self.action_toggle_formula_bar)
+
+        self.action_toggle_charts = QAction("Panneau des graphiques", self, checkable=True)
+        self.action_toggle_charts.setChecked(False)
+        self.action_toggle_charts.toggled.connect(self.chart_panel.setVisible)
+        view_menu.addAction(self.action_toggle_charts)
 
         self.action_toggle_status_bar = QAction("Barre d'état", self, checkable=True)
         self.action_toggle_status_bar.setChecked(True)
@@ -277,7 +318,9 @@ class MainWindow(QMainWindow):
         insert_menu.addAction(self.action_add_sheet)
 
         insert_menu.addSeparator()
-        self._add_planned_action(insert_menu, "Graphique", "Étape 5")
+        self.action_insert_chart = QAction("Graphique...", self)
+        self.action_insert_chart.triggered.connect(self._add_chart_dialog)
+        insert_menu.addAction(self.action_insert_chart)
 
         # Menu Format (Étape 3)
         format_menu = menubar.addMenu("F&ormat")
@@ -394,16 +437,41 @@ class MainWindow(QMainWindow):
         format_menu.addAction(self.action_clear_formatting)
 
         format_menu.addSeparator()
-        self._add_planned_action(format_menu, "Mise en forme conditionnelle", "Étape 5")
+        self.action_cond_format = QAction("Mise en forme conditionnelle...", self)
+        self.action_cond_format.triggered.connect(self._open_conditional_format_dialog)
+        format_menu.addAction(self.action_cond_format)
 
-        # Menu Données
+        # Menu Données (Étape 5)
         data_menu = menubar.addMenu("&Données")
-        self._add_planned_action(data_menu, "Trier / Filtrer", "Étape 5")
-        self._add_planned_action(data_menu, "Supprimer les doublons", "Étape 5")
+        act_sort_dlg = QAction("Trier...", self)
+        act_sort_dlg.triggered.connect(self._open_sort_dialog)
+        data_menu.addAction(act_sort_dlg)
+
+        act_sort_asc = QAction("Tri rapide croissant (A → Z)", self)
+        act_sort_asc.triggered.connect(lambda: self._quick_sort(ascending=True))
+        data_menu.addAction(act_sort_asc)
+
+        act_sort_desc = QAction("Tri rapide décroissant (Z → A)", self)
+        act_sort_desc.triggered.connect(lambda: self._quick_sort(ascending=False))
+        data_menu.addAction(act_sort_desc)
+
+        data_menu.addSeparator()
+        act_filter_col = QAction("Filtrer la colonne active...", self)
+        act_filter_col.triggered.connect(self._open_filter_dialog)
+        data_menu.addAction(act_filter_col)
+
+        act_clear_filters = QAction("Effacer tous les filtres", self)
+        act_clear_filters.triggered.connect(self._clear_all_filters)
+        data_menu.addAction(act_clear_filters)
+
+        data_menu.addSeparator()
+        act_dedup = QAction("Supprimer les doublons...", self)
+        act_dedup.triggered.connect(self._open_remove_duplicates_dialog)
+        data_menu.addAction(act_dedup)
 
         # Menu Aide
         help_menu = menubar.addMenu("Ai&de")
-        self.action_roadmap = QAction("Fonctionnalités disponibles (Étape 4)", self)
+        self.action_roadmap = QAction("Fonctionnalités disponibles (Étape 5)", self)
         self.action_roadmap.triggered.connect(self._show_step_status)
         help_menu.addAction(self.action_roadmap)
 
@@ -489,9 +557,14 @@ class MainWindow(QMainWindow):
         self.sheet_tabs.deleteSheetRequested.connect(self._delete_sheet)
         self.sheet_tabs.sheetMoved.connect(self._move_sheet)
 
+        self.chart_panel.addChartRequested.connect(self._add_chart_dialog)
+        self.chart_panel.editChartRequested.connect(self._edit_chart_dialog)
+        self.chart_panel.deleteChartRequested.connect(self._delete_chart)
+
     def _on_workbook_modified(self) -> None:
         self.workbook.modified = True
         self._update_window_title()
+        self.chart_panel.refresh()
         r, c = self.workbook.active_sheet.active_cell
         self._on_active_cell_changed(r, c)
 
@@ -504,6 +577,10 @@ class MainWindow(QMainWindow):
         sheet = self.workbook.active_sheet
         self.model.set_workbook(self.workbook)
         self.view.apply_sheet_dimensions(sheet)
+        self.view.sync_hidden_rows(sheet)
+        self.chart_panel.set_worksheet(sheet)
+        if sheet.charts and not self.chart_panel.isVisible():
+            self.action_toggle_charts.setChecked(True)
         self.sheet_tabs.set_sheets(
             [s.name for s in self.workbook.sheets],
             self.workbook.active_sheet_index,
@@ -928,6 +1005,8 @@ class MainWindow(QMainWindow):
         sheet = self.workbook.active_sheet
         self.model.set_worksheet(sheet)
         self.view.apply_sheet_dimensions(sheet)
+        self.view.sync_hidden_rows(sheet)
+        self.chart_panel.set_worksheet(sheet)
         r, c = sheet.active_cell
         self._on_active_cell_changed(r, c)
 
@@ -1024,25 +1103,290 @@ class MainWindow(QMainWindow):
             return
         self.view.apply_sheet_dimensions(self.workbook.active_sheet)
 
+    # ------------------------------------------------------------------
+    # Fonctions avancées (Étape 5) : tri, filtres, recherche, doublons, graphiques, MFC
+    # ------------------------------------------------------------------
+
+    def _available_used_columns(self) -> list[tuple[int, str]]:
+        sheet = self.workbook.active_sheet
+        _, max_c = sheet.used_bounds()
+        limit = max(max_c + 1, 1)
+        cols: list[tuple[int, str]] = []
+        for c in range(limit):
+            hdr = sheet.get_display_text(0, c)
+            letter = col_index_to_letter(c)
+            label = f"Colonne {letter} ({hdr})" if hdr else f"Colonne {letter}"
+            cols.append((c, label))
+        return cols
+
+    def _open_sort_dialog(self) -> None:
+        sheet = self.workbook.active_sheet
+        r1, c1, r2, c2 = self.view.selected_bounding_box()
+        default_col = c1
+        dlg = SortDialog(self._available_used_columns(), default_col, self)
+        if dlg.exec() != dlg.DialogCode.Accepted:
+            return
+        key_col, ascending, mode, has_header = dlg.params()
+
+        multi_row_sel = r2 > r1
+        start_row = (r1 + 1 if has_header else r1) if multi_row_sel else (1 if has_header else 0)
+        end_row = r2 if multi_row_sel else None
+
+        moved = sort_worksheet_rows(
+            sheet,
+            key_col,
+            ascending=ascending,
+            start_row=start_row,
+            end_row=end_row,
+            mode=mode,
+        )
+        self.workbook.recalculate_all()
+        self.workbook.modified = True
+        self.model.refresh_all()
+        self.view.sync_hidden_rows(sheet)
+        self.chart_panel.refresh()
+        self._update_window_title()
+        self.statusBar().showMessage(f"Tri terminé ({moved} ligne(s) déplacée(s)).", 4000)
+
+    def _quick_sort(self, *, ascending: bool) -> None:
+        sheet = self.workbook.active_sheet
+        idx = self.view.currentIndex()
+        key_col = idx.column() if idx.isValid() else 0
+        moved = sort_worksheet_rows(
+            sheet,
+            key_col,
+            ascending=ascending,
+            start_row=1,
+            mode="auto",
+        )
+        self.workbook.recalculate_all()
+        self.workbook.modified = True
+        self.model.refresh_all()
+        self.view.sync_hidden_rows(sheet)
+        self.chart_panel.refresh()
+        self._update_window_title()
+        sens = "croissant" if ascending else "décroissant"
+        self.statusBar().showMessage(
+            f"Tri {sens} sur {col_index_to_letter(key_col)} ({moved} ligne(s) déplacée(s)).",
+            4000,
+        )
+
+    def _open_filter_dialog(self) -> None:
+        sheet = self.workbook.active_sheet
+        idx = self.view.currentIndex()
+        col = idx.column() if idx.isValid() else 0
+        values = distinct_column_values(sheet, col, start_row=1)
+        if not values:
+            QMessageBox.information(
+                self,
+                "Filtrer",
+                f"La colonne {col_index_to_letter(col)} ne contient aucune donnée à filtrer.",
+            )
+            return
+        dlg = FilterDialog(
+            col_index_to_letter(col),
+            values,
+            sheet.column_filters.get(col),
+            self,
+        )
+        if dlg.exec() != dlg.DialogCode.Accepted:
+            return
+        allowed, contains = dlg.filter_result()
+        hidden = apply_column_filter(
+            sheet,
+            col,
+            allowed_values=allowed,
+            contains_text=contains,
+            header_row=0,
+        )
+        self.workbook.modified = True
+        self.view.sync_hidden_rows(sheet)
+        self._update_window_title()
+        self.statusBar().showMessage(
+            f"Filtre appliqué sur {col_index_to_letter(col)} ({len(hidden)} ligne(s) masquée(s)).",
+            4000,
+        )
+
+    def _clear_all_filters(self) -> None:
+        sheet = self.workbook.active_sheet
+        if not sheet.column_filters and not sheet.hidden_rows:
+            return
+        clear_all_filters(sheet)
+        self.workbook.modified = True
+        self.view.sync_hidden_rows(sheet)
+        self._update_window_title()
+        self.statusBar().showMessage("Tous les filtres ont été effacés.", 3000)
+
+    def _open_find_dialog(self) -> None:
+        if self._find_dialog is None:
+            self._find_dialog = FindDialog(self._handle_find_step, self)
+        self._find_dialog.show()
+        self._find_dialog.raise_()
+        self._find_dialog.activateWindow()
+        self._find_dialog.query_edit.setFocus()
+        self._find_dialog.query_edit.selectAll()
+
+    def _handle_find_step(
+        self,
+        query: str,
+        direction: int,
+        case_sensitive: bool,
+        match_entire: bool,
+        all_sheets: bool,
+    ) -> str:
+        if not query:
+            return "Veuillez saisir un texte à rechercher."
+        matches = find_cells(
+            self.workbook,
+            query,
+            case_sensitive=case_sensitive,
+            match_entire_cell=match_entire,
+            search_all_sheets=all_sheets,
+        )
+        if not matches:
+            self._find_matches = []
+            self._find_cursor = -1
+            return "Aucun résultat trouvé."
+
+        if matches != self._find_matches:
+            self._find_matches = matches
+            self._find_cursor = 0 if direction >= 0 else len(matches) - 1
+        else:
+            self._find_cursor = (self._find_cursor + direction) % len(matches)
+
+        s_idx, r, c = matches[self._find_cursor]
+        if s_idx != self.workbook.active_sheet_index:
+            self._select_sheet(s_idx)
+            self.sheet_tabs.set_sheets(
+                [s.name for s in self.workbook.sheets],
+                self.workbook.active_sheet_index,
+            )
+        idx = self.model.index(r, c)
+        self.view.setCurrentIndex(idx)
+        self.view.scrollTo(idx)
+        sheet_name = self.workbook.sheets[s_idx].name
+        return (
+            f"Résultat {self._find_cursor + 1}/{len(matches)} : "
+            f"{sheet_name}!{cell_ref(r, c)}"
+        )
+
+    def _open_remove_duplicates_dialog(self) -> None:
+        sheet = self.workbook.active_sheet
+        cols = self._available_used_columns()
+        dlg = RemoveDuplicatesDialog(cols, self)
+        if dlg.exec() != dlg.DialogCode.Accepted:
+            return
+        key_cols, skip_header = dlg.selection()
+        if not key_cols:
+            QMessageBox.warning(
+                self,
+                "Aucune colonne",
+                "Sélectionnez au moins une colonne pour détecter les doublons.",
+            )
+            return
+        removed = remove_duplicate_rows(
+            sheet,
+            key_cols,
+            start_row=1 if skip_header else 0,
+        )
+        if removed > 0:
+            self.workbook.recalculate_all()
+            self.workbook.modified = True
+            self.model.refresh_all()
+            self.view.sync_hidden_rows(sheet)
+            self.chart_panel.refresh()
+            self._update_window_title()
+        QMessageBox.information(
+            self,
+            "Suppression des doublons",
+            f"{removed} ligne(s) en double supprimée(s)."
+            if removed > 0
+            else "Aucun doublon détecté.",
+        )
+
+    def _add_chart_dialog(self) -> None:
+        sheet = self.workbook.active_sheet
+        r1, c1, r2, c2 = self.view.selected_bounding_box()
+        if r1 == r2 and c1 == c2:
+            used_r, used_c = sheet.used_bounds()
+            if used_r >= 0 and used_c >= 0:
+                r1, c1, r2, c2 = 0, 0, used_r, used_c
+        default_spec = build_chart_spec_from_selection(sheet, r1, c1, r2, c2)
+        dlg = ChartDialog(default_spec, self)
+        if dlg.exec() != dlg.DialogCode.Accepted:
+            return
+        spec = dlg.chart_spec()
+        sheet.charts.append(spec)
+        self.workbook.modified = True
+        self.chart_panel.set_worksheet(sheet)
+        self.chart_panel.chart_selector.setCurrentIndex(len(sheet.charts) - 1)
+        self.action_toggle_charts.setChecked(True)
+        self._update_window_title()
+        self.statusBar().showMessage(f"Graphique '{spec.title}' ajouté.", 4000)
+
+    def _edit_chart_dialog(self, index: int) -> None:
+        sheet = self.workbook.active_sheet
+        if not 0 <= index < len(sheet.charts):
+            return
+        dlg = ChartDialog(sheet.charts[index], self)
+        if dlg.exec() != dlg.DialogCode.Accepted:
+            return
+        sheet.charts[index] = dlg.chart_spec()
+        self.workbook.modified = True
+        self.chart_panel.set_worksheet(sheet)
+        self.chart_panel.chart_selector.setCurrentIndex(index)
+        self._update_window_title()
+
+    def _delete_chart(self, index: int) -> None:
+        sheet = self.workbook.active_sheet
+        if not 0 <= index < len(sheet.charts):
+            return
+        title = sheet.charts[index].title
+        reply = QMessageBox.question(
+            self,
+            "Supprimer le graphique",
+            f"Supprimer le graphique « {title} » ?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        sheet.charts.pop(index)
+        self.workbook.modified = True
+        self.chart_panel.set_worksheet(sheet)
+        self._update_window_title()
+
+    def _open_conditional_format_dialog(self) -> None:
+        sheet = self.workbook.active_sheet
+        bbox = self.view.selected_bounding_box()
+        dlg = ConditionalFormatDialog(sheet.conditional_formats, bbox, self)
+        if dlg.exec() != dlg.DialogCode.Accepted:
+            return
+        sheet.conditional_formats = dlg.rules()
+        self.workbook.modified = True
+        self.model.refresh_all()
+        self._update_window_title()
+        self.statusBar().showMessage("Règles de mise en forme conditionnelle mises à jour.", 4000)
+
     def _show_step_status(self) -> None:
         QMessageBox.information(
             self,
-            "Étape 4 — Compatibilité bureautique",
+            "Étape 5 — Fonctions avancées",
             "Disponible dès maintenant :\n"
             "• Socle PySide6, multi-feuilles et format natif .mxl\n"
             "• Moteur de formules indépendant (14 fonctions, dépendances, cycles)\n"
-            "• Mise en forme complète (polices, couleurs, bordures, formats)\n"
-            "• Import / Export XLSX (OpenPyXL) avec avertissements de compatibilité\n"
-            "• Import / Export CSV (séparateurs, encodages, guillemets)\n"
-            "• Export PDF, aperçu avant impression et impression\n\n"
-            "Prochaine étape (Étape 5) : tri, filtres, recherche, graphiques et MFC.",
+            "• Mise en forme complète + mise en forme conditionnelle (MFC)\n"
+            "• Import / Export XLSX, CSV, PDF et impression\n"
+            "• Tri cohérent par ligne, filtres sur colonnes, recherche (Ctrl+F), doublons\n"
+            "• Graphiques Matplotlib (colonnes, barres, courbes, secteurs) intégrés\n\n"
+            "Prochaine étape (Étape 6) : annuler/rétablir, copier-coller, autosave et lanceur Debian.",
         )
 
     def _show_about(self) -> None:
         QMessageBox.about(
             self,
             "À propos de Mini-Excel",
-            "<h3>Mini-Excel (Étape 4)</h3>"
+            "<h3>Mini-Excel (Étape 5)</h3>"
             "<p>Tableur de bureau autonome léger conçu en Python 3 et PySide6.</p>"
             "<p>Formats pris en charge : <code>.mxl</code>, <code>.xlsx</code>, <code>.csv</code>, <code>.pdf</code>.</p>",
         )

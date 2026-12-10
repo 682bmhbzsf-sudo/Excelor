@@ -458,3 +458,429 @@ class PrintSettingsDialog(QDialog):
             show_headers=self.headers_chk.isChecked(),
         )
 
+
+class SortDialog(QDialog):
+    """Dialogue de configuration du tri de lignes."""
+
+    def __init__(
+        self,
+        available_cols: list[tuple[int, str]],
+        default_col: int,
+        parent: Any = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Trier les données")
+        layout = QFormLayout(self)
+
+        self.col_combo = QComboBox()
+        for col_idx, label in available_cols:
+            self.col_combo.addItem(label, col_idx)
+        idx = self.col_combo.findData(default_col)
+        self.col_combo.setCurrentIndex(max(0, idx))
+        layout.addRow("Trier selon :", self.col_combo)
+
+        self.order_combo = QComboBox()
+        self.order_combo.addItem("Croissant (A → Z, 0 → 9)", True)
+        self.order_combo.addItem("Décroissant (Z → A, 9 → 0)", False)
+        layout.addRow("Ordre :", self.order_combo)
+
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem("Automatique", "auto")
+        self.mode_combo.addItem("Numérique", "numeric")
+        self.mode_combo.addItem("Alphabétique", "alpha")
+        layout.addRow("Type de tri :", self.mode_combo)
+
+        self.has_header_chk = QCheckBox("La première ligne est un en-tête (ne pas trier)")
+        self.has_header_chk.setChecked(True)
+        layout.addRow("", self.has_header_chk)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            self,
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+
+    def params(self) -> tuple[int, bool, str, bool]:
+        return (
+            int(self.col_combo.currentData()),
+            bool(self.order_combo.currentData()),
+            str(self.mode_combo.currentData()),
+            self.has_header_chk.isChecked(),
+        )
+
+
+class FilterDialog(QDialog):
+    """Dialogue de filtrage d'une colonne par valeurs ou texte."""
+
+    def __init__(
+        self,
+        col_label: str,
+        distinct_values: list[str],
+        current_spec: dict[str, Any] | None = None,
+        parent: Any = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"Filtrer la colonne {col_label}")
+        self.resize(340, 380)
+        layout = QVBoxLayout(self)
+
+        self.contains_edit = QLineEdit()
+        self.contains_edit.setPlaceholderText("Filtrer par texte contenu (optionnel)...")
+        if current_spec and current_spec.get("contains"):
+            self.contains_edit.setText(str(current_spec["contains"]))
+        layout.addWidget(QLabel("Contient :"))
+        layout.addWidget(self.contains_edit)
+
+        btn_row = QHBoxLayout()
+        btn_all = QPushButton("Tout cocher")
+        btn_none = QPushButton("Tout décocher")
+        btn_all.clicked.connect(lambda: self._set_all(True))
+        btn_none.clicked.connect(lambda: self._set_all(False))
+        btn_row.addWidget(btn_all)
+        btn_row.addWidget(btn_none)
+        layout.addLayout(btn_row)
+
+        self.list_widget = QListWidget()
+        allowed = (
+            set(current_spec["allowed_values"])
+            if current_spec and "allowed_values" in current_spec
+            else None
+        )
+        for val in distinct_values:
+            item = QListWidgetItem(val if val != "" else "(Vide)")
+            item.setData(Qt.ItemDataRole.UserRole, val)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            checked = True if allowed is None else (val in allowed)
+            item.setCheckState(
+                Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+            )
+            self.list_widget.addItem(item)
+        layout.addWidget(self.list_widget, stretch=1)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            self,
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _set_all(self, checked: bool) -> None:
+        state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+        for i in range(self.list_widget.count()):
+            self.list_widget.item(i).setCheckState(state)
+
+    def filter_result(self) -> tuple[set[str] | None, str | None]:
+        checked_vals: set[str] = set()
+        total = self.list_widget.count()
+        for i in range(total):
+            item = self.list_widget.item(i)
+            if item.checkState() == Qt.CheckState.Checked:
+                checked_vals.add(str(item.data(Qt.ItemDataRole.UserRole)))
+        allowed = None if len(checked_vals) == total else checked_vals
+        contains = self.contains_edit.text().strip() or None
+        return allowed, contains
+
+
+class FindDialog(QDialog):
+    """Dialogue de recherche dans la feuille ou le classeur."""
+
+    findNextRequested = None  # géré via callback direct
+
+    def __init__(self, on_find_callback: Any, parent: Any = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Rechercher")
+        self._on_find = on_find_callback
+        layout = QVBoxLayout(self)
+
+        form = QFormLayout()
+        self.query_edit = QLineEdit()
+        self.query_edit.setPlaceholderText("Texte ou valeur à rechercher...")
+        form.addRow("Rechercher :", self.query_edit)
+        layout.addLayout(form)
+
+        self.case_chk = QCheckBox("Respecter la casse")
+        self.entire_chk = QCheckBox("Cellule entière uniquement")
+        self.all_sheets_chk = QCheckBox("Rechercher dans tout le classeur")
+        layout.addWidget(self.case_chk)
+        layout.addWidget(self.entire_chk)
+        layout.addWidget(self.all_sheets_chk)
+
+        self.result_label = QLabel("")
+        self.result_label.setStyleSheet("color: #475569;")
+        layout.addWidget(self.result_label)
+
+        btn_row = QHBoxLayout()
+        btn_prev = QPushButton("Précédent")
+        btn_next = QPushButton("Suivant")
+        btn_next.setDefault(True)
+        btn_close = QPushButton("Fermer")
+        btn_prev.clicked.connect(lambda: self._trigger(-1))
+        btn_next.clicked.connect(lambda: self._trigger(1))
+        btn_close.clicked.connect(self.close)
+        btn_row.addWidget(btn_prev)
+        btn_row.addWidget(btn_next)
+        btn_row.addWidget(btn_close)
+        layout.addLayout(btn_row)
+
+    def _trigger(self, direction: int) -> None:
+        msg = self._on_find(
+            self.query_edit.text(),
+            direction,
+            self.case_chk.isChecked(),
+            self.entire_chk.isChecked(),
+            self.all_sheets_chk.isChecked(),
+        )
+        self.result_label.setText(msg)
+
+
+class RemoveDuplicatesDialog(QDialog):
+    """Dialogue de sélection des colonnes pour supprimer les doublons."""
+
+    def __init__(self, cols: list[tuple[int, str]], parent: Any = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Supprimer les doublons")
+        self.resize(320, 320)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Colonnes à comparer pour détecter les doublons :"))
+
+        self.list_widget = QListWidget()
+        for col_idx, label in cols:
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, col_idx)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked)
+            self.list_widget.addItem(item)
+        layout.addWidget(self.list_widget, stretch=1)
+
+        self.header_chk = QCheckBox("Ignorer la première ligne (en-têtes)")
+        self.header_chk.setChecked(True)
+        layout.addWidget(self.header_chk)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            self,
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def selection(self) -> tuple[list[int], bool]:
+        cols: list[int] = []
+        for i in range(self.list_widget.count()):
+            item = self.list_widget.item(i)
+            if item.checkState() == Qt.CheckState.Checked:
+                cols.append(int(item.data(Qt.ItemDataRole.UserRole)))
+        return cols, self.header_chk.isChecked()
+
+
+class ChartDialog(QDialog):
+    """Dialogue de création et de modification d'un graphique Matplotlib."""
+
+    def __init__(self, initial: ChartSpec, parent: Any = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Configurer le graphique")
+        self.resize(440, 340)
+        self._chart_id = initial.chart_id
+
+        layout = QFormLayout(self)
+
+        self.type_combo = QComboBox()
+        for code, label in CHART_TYPES:
+            self.type_combo.addItem(label, code)
+        idx = self.type_combo.findData(initial.chart_type)
+        self.type_combo.setCurrentIndex(max(0, idx))
+        layout.addRow("Type de graphique :", self.type_combo)
+
+        self.title_edit = QLineEdit(initial.title)
+        layout.addRow("Titre :", self.title_edit)
+
+        self.categories_edit = QLineEdit(initial.categories_range or "")
+        self.categories_edit.setPlaceholderText("Ex: A2:A10 (optionnel)")
+        layout.addRow("Plage des catégories :", self.categories_edit)
+
+        series_text = "\n".join(
+            f"{s.get('name', 'Série')}|{s.get('range', '')}" for s in initial.series
+        )
+        self.series_edit = QLineEdit(
+            "; ".join(f"{s.get('name', 'Série')}={s.get('range', '')}" for s in initial.series)
+        )
+        if not self.series_edit.text() and series_text:
+            self.series_edit.setText(series_text)
+        self.series_edit.setToolTip(
+            "Format : Nom=Plage séparés par ';' (ex: Ventes=B2:B10; Objectif=C2:C10)"
+        )
+        layout.addRow("Séries (Nom=Plage; ...) :", self.series_edit)
+
+        self.legend_chk = QCheckBox("Afficher la légende")
+        self.legend_chk.setChecked(initial.show_legend)
+        layout.addRow("", self.legend_chk)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            self,
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+
+    def chart_spec(self) -> ChartSpec:
+        series: list[dict[str, str]] = []
+        raw_series = self.series_edit.text().strip()
+        for idx, chunk in enumerate(raw_series.split(";"), start=1):
+            part = chunk.strip()
+            if not part:
+                continue
+            if "=" in part:
+                name, rng = part.split("=", 1)
+                series.append({"name": name.strip() or f"Série {idx}", "range": rng.strip()})
+            else:
+                series.append({"name": f"Série {idx}", "range": part})
+
+        return ChartSpec(
+            chart_id=self._chart_id,
+            chart_type=str(self.type_combo.currentData()),
+            title=self.title_edit.text().strip() or "Graphique",
+            categories_range=self.categories_edit.text().strip() or None,
+            series=series,
+            show_legend=self.legend_chk.isChecked(),
+        )
+
+
+class ConditionalFormatDialog(QDialog):
+    """Dialogue de gestion des règles de mise en forme conditionnelle."""
+
+    def __init__(
+        self,
+        rules: list[ConditionalRule],
+        default_range: tuple[int, int, int, int],
+        parent: Any = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Mise en forme conditionnelle")
+        self.resize(520, 440)
+        self._rules: list[ConditionalRule] = [
+            ConditionalRule.from_dict(r.to_dict()) for r in rules
+        ]
+        self._bg_color = "#fef08a"
+        self._text_color = "#991b1b"
+
+        layout = QVBoxLayout(self)
+
+        # Liste des règles existantes
+        layout.addWidget(QLabel("Règles actives sur la feuille :"))
+        self.rules_list = QListWidget()
+        layout.addWidget(self.rules_list, stretch=1)
+
+        btn_del = QPushButton("Supprimer la règle sélectionnée")
+        btn_del.clicked.connect(self._remove_selected_rule)
+        layout.addWidget(btn_del)
+
+        # Ajout d'une nouvelle règle
+        add_box = QGroupBox("Nouvelle règle")
+        form = QFormLayout(add_box)
+
+        r1, c1, r2, c2 = default_range
+        self.range_edit = QLineEdit(f"{cell_ref(r1, c1)}:{cell_ref(r2, c2)}")
+        form.addRow("Plage :", self.range_edit)
+
+        self.op_combo = QComboBox()
+        for code, label in VALID_CF_OPERATORS:
+            self.op_combo.addItem(label, code)
+        self.op_combo.currentIndexChanged.connect(self._on_op_changed)
+        form.addRow("Condition :", self.op_combo)
+
+        self.val1_edit = QLineEdit("100")
+        self.val2_edit = QLineEdit("200")
+        self.val2_edit.setEnabled(False)
+        form.addRow("Valeur 1 :", self.val1_edit)
+        form.addRow("Valeur 2 (si 'entre') :", self.val2_edit)
+
+        colors_row = QHBoxLayout()
+        btn_bg = QPushButton("Couleur fond...")
+        btn_bg.clicked.connect(self._pick_bg)
+        btn_tc = QPushButton("Couleur texte...")
+        btn_tc.clicked.connect(self._pick_tc)
+        self.bold_chk = QCheckBox("Gras")
+        self.italic_chk = QCheckBox("Italique")
+        colors_row.addWidget(btn_bg)
+        colors_row.addWidget(btn_tc)
+        colors_row.addWidget(self.bold_chk)
+        colors_row.addWidget(self.italic_chk)
+        form.addRow("Style appliqué :", colors_row)
+
+        btn_add = QPushButton("Ajouter la règle")
+        btn_add.clicked.connect(self._add_rule)
+        form.addRow(btn_add)
+
+        layout.addWidget(add_box)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            self,
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+        self._refresh_list()
+
+    def _on_op_changed(self) -> None:
+        self.val2_edit.setEnabled(self.op_combo.currentData() == "between")
+
+    def _pick_bg(self) -> None:
+        c = QColorDialog.getColor(QColor(self._bg_color), self, "Couleur de fond MFC")
+        if c.isValid():
+            self._bg_color = c.name()
+
+    def _pick_tc(self) -> None:
+        c = QColorDialog.getColor(QColor(self._text_color), self, "Couleur de texte MFC")
+        if c.isValid():
+            self._text_color = c.name()
+
+    def _refresh_list(self) -> None:
+        self.rules_list.clear()
+        for rule in self._rules:
+            rng_txt = f"{cell_ref(rule.r1, rule.c1)}:{cell_ref(rule.r2, rule.c2)}"
+            extra = f" et {rule.value2}" if rule.operator == "between" else ""
+            self.rules_list.addItem(
+                f"[{rng_txt}] {rule.operator} {rule.value1}{extra} "
+                f"(fond {rule.bg_color or '-'}, texte {rule.text_color or '-'})"
+            )
+
+    def _add_rule(self) -> None:
+        txt = self.range_edit.text().strip()
+        parts = txt.split(":")
+        try:
+            start = parse_cell_ref_token(parts[0].strip())
+            end = parse_cell_ref_token(parts[1].strip()) if len(parts) > 1 else start
+        except FormulaSyntaxError:
+            return
+        rule = ConditionalRule(
+            r1=start.row,
+            c1=start.col,
+            r2=end.row,
+            c2=end.col,
+            operator=str(self.op_combo.currentData()),
+            value1=self.val1_edit.text().strip(),
+            value2=self.val2_edit.text().strip() if self.val2_edit.isEnabled() else None,
+            bg_color=self._bg_color,
+            text_color=self._text_color,
+            bold=self.bold_chk.isChecked(),
+            italic=self.italic_chk.isChecked(),
+        )
+        self._rules.append(rule)
+        self._refresh_list()
+
+    def _remove_selected_rule(self) -> None:
+        row = self.rules_list.currentRow()
+        if 0 <= row < len(self._rules):
+            self._rules.pop(row)
+            self._refresh_list()
+
+    def rules(self) -> list[ConditionalRule]:
+        return self._rules
+
+

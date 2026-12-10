@@ -15,7 +15,10 @@ import tempfile
 from typing import Any
 import zipfile
 
+from mini_excel.charts.chart_manager import ChartSpec
 from mini_excel.core.cell import Cell
+from mini_excel.core.conditional_format import ConditionalRule
+from mini_excel.core.data_tools import recompute_hidden_rows
 from mini_excel.core.workbook import Workbook
 from mini_excel.core.worksheet import Worksheet
 
@@ -37,7 +40,7 @@ def _serialize_sheet(sheet: Worksheet) -> dict[str, Any]:
         entry["col"] = col
         cells_payload.append(entry)
 
-    return {
+    payload: dict[str, Any] = {
         "name": sheet.name,
         "row_count": sheet.row_count,
         "col_count": sheet.col_count,
@@ -46,6 +49,15 @@ def _serialize_sheet(sheet: Worksheet) -> dict[str, Any]:
         "row_heights": {str(k): v for k, v in sorted(sheet.row_heights.items())},
         "cells": cells_payload,
     }
+    if sheet.charts:
+        payload["charts"] = [ch.to_dict() for ch in sheet.charts]
+    if sheet.conditional_formats:
+        payload["conditional_formats"] = [r.to_dict() for r in sheet.conditional_formats]
+    if sheet.column_filters:
+        payload["column_filters"] = {
+            str(k): v for k, v in sorted(sheet.column_filters.items())
+        }
+    return payload
 
 
 def _deserialize_sheet(payload: dict[str, Any]) -> Worksheet:
@@ -73,6 +85,19 @@ def _deserialize_sheet(payload: dict[str, Any]) -> Worksheet:
         col = int(cell_entry["col"])
         cell = Cell.from_dict(cell_entry)
         sheet.set_cell(row, col, cell)
+
+    for chart_entry in payload.get("charts", []):
+        sheet.charts.append(ChartSpec.from_dict(chart_entry))
+
+    for cf_entry in payload.get("conditional_formats", []):
+        sheet.conditional_formats.append(ConditionalRule.from_dict(cf_entry))
+
+    for col_key, filter_spec in payload.get("column_filters", {}).items():
+        if isinstance(filter_spec, dict):
+            sheet.column_filters[int(col_key)] = dict(filter_spec)
+
+    if sheet.column_filters:
+        recompute_hidden_rows(sheet)
 
     return sheet
 

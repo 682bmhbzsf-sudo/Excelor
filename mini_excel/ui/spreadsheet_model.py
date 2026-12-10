@@ -9,6 +9,7 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont
 
 from mini_excel.core.cell import CellDataType, FormulaError
+from mini_excel.core.conditional_format import evaluate_conditional_overrides
 from mini_excel.core.style import CellStyle
 from mini_excel.core.workbook import Workbook, col_index_to_letter
 from mini_excel.core.worksheet import Worksheet
@@ -90,19 +91,26 @@ class SpreadsheetModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.EditRole:
             return cell.edit_text() if cell is not None else ""
 
-        if cell is None:
-            if role == Qt.ItemDataRole.TextAlignmentRole:
-                return int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-            return None
-
-        style = CellStyle.from_dict(cell.style)
+        style = CellStyle.from_dict(cell.style) if cell is not None else CellStyle()
+        cf_overrides = (
+            evaluate_conditional_overrides(
+                self._worksheet.conditional_formats,
+                row,
+                col,
+                cell.value if cell is not None else None,
+            )
+            if self._worksheet.conditional_formats
+            else {}
+        )
 
         if role == Qt.ItemDataRole.FontRole:
+            eff_bold = bool(cf_overrides.get("bold", style.bold))
+            eff_italic = bool(cf_overrides.get("italic", style.italic))
             if (
                 style.font_family
                 or style.font_size
-                or style.bold
-                or style.italic
+                or eff_bold
+                or eff_italic
                 or style.underline
             ):
                 font = QFont()
@@ -110,22 +118,29 @@ class SpreadsheetModel(QAbstractTableModel):
                     font.setFamily(style.font_family)
                 if style.font_size:
                     font.setPointSize(style.font_size)
-                font.setBold(style.bold)
-                font.setItalic(style.italic)
+                font.setBold(eff_bold)
+                font.setItalic(eff_italic)
                 font.setUnderline(style.underline)
                 return font
             return None
 
         if role == Qt.ItemDataRole.ForegroundRole:
-            if isinstance(cell.value, FormulaError):
+            if cell is not None and isinstance(cell.value, FormulaError):
                 return QColor("#dc2626")
-            if style.text_color:
-                return QColor(style.text_color)
+            tc = cf_overrides.get("text_color") or style.text_color
+            if tc:
+                return QColor(tc)
             return None
 
         if role == Qt.ItemDataRole.BackgroundRole:
-            if style.bg_color:
-                return QBrush(QColor(style.bg_color))
+            bg = cf_overrides.get("bg_color") or style.bg_color
+            if bg:
+                return QBrush(QColor(bg))
+            return None
+
+        if cell is None:
+            if role == Qt.ItemDataRole.TextAlignmentRole:
+                return int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             return None
 
         if role == BORDER_ROLE:
@@ -162,6 +177,11 @@ class SpreadsheetModel(QAbstractTableModel):
                     return f"Formule : {cell.raw_value}\nErreur {cell.value.code} : {cell.value.message}"
                 return f"Formule : {cell.raw_value}\nRésultat : {cell.display_text()}"
         return None
+
+    def refresh_all(self) -> None:
+        """Réinitialise le modèle pour rafraîchir toute la grille après tri/filtre/MFC."""
+        self.beginResetModel()
+        self.endResetModel()
 
     def _emit_cells_changed(self, coords: list[tuple[int, int]]) -> None:
         for r, c in coords:
