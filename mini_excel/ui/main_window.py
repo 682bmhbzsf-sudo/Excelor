@@ -89,6 +89,7 @@ from mini_excel.ui.dialogs import (
     RemoveDuplicatesDialog,
     SortDialog,
 )
+from mini_excel.ui.documentation import DocumentationDialog
 from mini_excel.ui.formula_bar import FormulaBar
 from mini_excel.ui.macro_dialogs import MacroManagerDialog, RecordMacroDialog
 from mini_excel.ui.sheet_tabs import SheetTabBar
@@ -597,6 +598,11 @@ class MainWindow(QMainWindow):
 
         # Menu Aide
         help_menu = menubar.addMenu("Ai&de")
+        self.action_documentation = QAction("&Documentation complète...", self)
+        self.action_documentation.setShortcut(QKeySequence(Qt.Key.Key_F1))
+        self.action_documentation.triggered.connect(self._open_documentation)
+        help_menu.addAction(self.action_documentation)
+
         self.action_functions_help = QAction("Catalogue des fonctions (fx)...", self)
         self.action_functions_help.triggered.connect(lambda: self._open_function_browser(""))
         help_menu.addAction(self.action_functions_help)
@@ -2400,6 +2406,16 @@ class MainWindow(QMainWindow):
         if result.warnings:
             msg += f" Avertissement : {result.warnings[0]}"
         self.statusBar().showMessage(msg, 5000)
+
+    def _open_documentation(self) -> None:
+        """Ouvre la documentation complète de l'application (non modale)."""
+        if getattr(self, "_documentation_dialog", None) is None:
+            self._documentation_dialog = DocumentationDialog(self)
+        else:
+            self._documentation_dialog.show_section("Bienvenue")
+        self._documentation_dialog.show()
+        self._documentation_dialog.raise_()
+        self._documentation_dialog.activateWindow()
 
     def _show_step_status(self) -> None:
         QMessageBox.information(
