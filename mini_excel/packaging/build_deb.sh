@@ -37,6 +37,10 @@ cp -r "${APP_DIR}" "${STAGE}/opt/${PACKAGE}/mini_excel"
 find "${STAGE}/opt/${PACKAGE}" -type d -name "__pycache__" -prune -exec rm -rf {} +
 find "${STAGE}/opt/${PACKAGE}" -type d -name ".pytest_cache" -prune -exec rm -rf {} +
 rm -rf "${STAGE}/opt/${PACKAGE}/mini_excel/.venv"
+# Normalise les permissions : certains fichiers sources peuvent avoir un mode
+# restrictif (600) qui les rendrait illisibles pour les utilisateurs après
+# installation (plantage à l'import, « il ne se passe rien » au lancement).
+chmod -R u=rwX,go=rX "${STAGE}/opt/${PACKAGE}"
 
 echo "[2/5] Écriture du lanceur, du fichier .desktop et de l'icône..."
 cat > "${STAGE}/usr/bin/${PACKAGE}" <<EOF
