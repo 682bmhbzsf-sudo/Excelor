@@ -1,0 +1,26 @@
+Tutoriel Mini-Excel : apprenez à utiliser le tableur de bureau autonome pour Linux en quelques minutes.
+
+Dans cette vidéo, nous parcourons l'application écran par écran : le premier lancement avec ses mentions légales, l'interface principale (grille, barre de formule, onglets de feuilles), la saisie de formules, la mise en forme des cellules, le tri et les filtres, les graphiques intégrés, et enfin les outils de productivité : macros, historique des commandes, documentation F1 et sauvegarde automatique. Chaque chapitre montre des captures réelles de l'application avec des explications pas à pas, pensées pour les débutants.
+
+Fonctions montrées dans le tutoriel :
+- Écran de bienvenue et mentions légales (vous restez responsable de vos données)
+- Interface : barre d'outils, barre de formule, onglets de feuilles, barre d'état
+- Formules : =SOMME(E2:E7), plages, catalogue des fonctions (SOMME, MOYENNE, SI, SOMME.SI, NB.SI, ARRONDI…, alias anglais comme SUM et ROUND)
+- Mise en forme : format monétaire, fusion de cellules, couleurs, boîte « Format de cellule », mise en forme conditionnelle
+- Données : tri (colonne clé, ordre, en-têtes), filtres par colonne
+- Graphiques : colonnes, barres, courbes, secteurs, panneau intégré à la feuille
+- Productivité : macros, historique des commandes, documentation F1, paramètres système, sauvegarde automatique toutes les 60 secondes, annuler/rétablir (50 actions)
+
+Téléchargez Mini-Excel et trouvez la commande d'installation en une ligne ici :
+https://github.com/682bmhbzsf-sudo/Excelor
+
+Chapitres :
+00:00 Introduction
+00:19 Premier lancement
+00:52 L'interface principale
+01:53 Formules et fonctions
+02:46 Mise en forme
+03:45 Trier et filtrer
+04:26 Graphiques
+04:54 Productivité et sécurité
+05:58 Conclusion

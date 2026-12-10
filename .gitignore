@@ -9,3 +9,10 @@ coverage/
 *.deb
 __pycache__/
 *.pyc
+
+# video-studio — fichiers générés
+video/audio/
+video/cache/
+video/recordings/
+video/build/
+video/output/
