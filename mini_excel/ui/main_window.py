@@ -58,6 +58,7 @@ from mini_excel.core.command_log import CommandHistoryStore
 from mini_excel.core.formula_parser import extract_formula_references
 from mini_excel.core.history import HistoryManager
 from mini_excel.core.macro_runner import MacroRecorder, execute_macro
+from mini_excel.landing_server import LandingServer, LANDING_DIRECTORY
 from mini_excel.core.macros import (
     MacroDefinition,
     MacroError,
@@ -110,7 +111,6 @@ from mini_excel.ui.spreadsheet_view import SpreadsheetView
 from mini_excel.ui.system_settings import SystemSettingsDialog
 
 PROJECT_WEBSITE_URL = "https://github.com/682bmhbzsf-sudo/Excelor"
-
 _DATA_TYPE_LABELS: dict[CellDataType, str] = {
     CellDataType.EMPTY: "Vide",
     CellDataType.NUMBER: "Nombre",
@@ -640,8 +640,8 @@ class MainWindow(QMainWindow):
 
         self.action_project_website = QAction("Site &web du projet...", self)
         self.action_project_website.setToolTip(
-            "Ouvre dans votre navigateur la page de présentation de Mini-Excel "
-            "(landing page, documentation et dépôt GitHub)."
+            "Ouvre dans votre navigateur la page de présentation de Mini-Excel, "
+            "servie directement par l'application (sans Internet)."
         )
         self.action_project_website.triggered.connect(self._open_project_website)
         help_menu.addAction(self.action_project_website)
@@ -2651,8 +2651,21 @@ class MainWindow(QMainWindow):
         install_desktop_application(self)
 
     def _open_project_website(self) -> None:
-        """Ouvre la page de présentation (landing page) dans le navigateur."""
-        QDesktopServices.openUrl(QUrl(PROJECT_WEBSITE_URL))
+        """Ouvre la landing page de présentation dans le navigateur.
+
+        La page est servie localement par un mini-serveur HTTP intégré
+        (aucune connexion Internet requise). Repli : URL GitHub.
+        """
+        try:
+            if getattr(self, "_landing_server", None) is None:
+                self._landing_server = LandingServer()
+            url = QUrl(self._landing_server.start())
+            self.statusBar().showMessage(
+                "Page de présentation servie localement : " + url.toString(), 6000
+            )
+        except (FileNotFoundError, OSError):
+            url = QUrl(PROJECT_WEBSITE_URL)
+        QDesktopServices.openUrl(url)
 
     def _open_system_settings(self) -> None:
         """Ouvre le panneau des paramètres système (version, dates, licences)."""
@@ -2696,6 +2709,8 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         if self._confirm_discard_if_modified():
             self._autosave_timer.stop()
+            if getattr(self, "_landing_server", None) is not None:
+                self._landing_server.stop()
             self.autosave.clear_recovery()
             event.accept()
         else:

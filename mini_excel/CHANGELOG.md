@@ -5,6 +5,15 @@ Tous les changements notables de **Mini-Excel** sont documentés dans ce fichier
 Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 et ce projet adhère au [Versionnage Sémantique](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### 🧭 Interface
+- **Aide → Site web du projet…** : la landing page de présentation est désormais
+  **embarquée dans l'application** (`mini_excel/landing/`) et servie localement
+  par un mini-serveur HTTP intégré — ouverture dans le navigateur sans
+  connexion Internet. Repli automatique sur le dépôt GitHub si la page
+  embarquée est absente.
+
 ## [1.1.0] — 2026-12-10
 
 Version « accessibilité & confort » : onboarding, icônes, documentation et
