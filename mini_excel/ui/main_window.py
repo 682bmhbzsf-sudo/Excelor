@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QItemSelection, QItemSelectionModel, Qt, QTimer
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QUrl, Qt, QTimer
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -17,6 +17,7 @@ from PySide6.QtGui import (
     QKeySequence,
     QPainter,
     QPixmap,
+    QDesktopServices,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -107,6 +108,8 @@ from mini_excel.ui.sheet_tabs import SheetTabBar
 from mini_excel.ui.spreadsheet_model import SpreadsheetModel
 from mini_excel.ui.spreadsheet_view import SpreadsheetView
 from mini_excel.ui.system_settings import SystemSettingsDialog
+
+PROJECT_WEBSITE_URL = "https://github.com/682bmhbzsf-sudo/Excelor"
 
 _DATA_TYPE_LABELS: dict[CellDataType, str] = {
     CellDataType.EMPTY: "Vide",
@@ -635,6 +638,14 @@ class MainWindow(QMainWindow):
         self.action_install_app.triggered.connect(self._install_application)
         help_menu.addAction(self.action_install_app)
 
+        self.action_project_website = QAction("Site &web du projet...", self)
+        self.action_project_website.setToolTip(
+            "Ouvre dans votre navigateur la page de présentation de Mini-Excel "
+            "(landing page, documentation et dépôt GitHub)."
+        )
+        self.action_project_website.triggered.connect(self._open_project_website)
+        help_menu.addAction(self.action_project_website)
+
         self.action_about = QAction("À propos de Mini-Excel", self)
         self.action_about.triggered.connect(self._show_about)
         help_menu.addAction(self.action_about)
@@ -742,6 +753,7 @@ class MainWindow(QMainWindow):
         # Aide
         "&Documentation complète...": ("help-contents", "?", "#2563eb"),
         "&Paramètres système...": ("preferences-system", "⚙", "#475569"),
+        "Site &web du projet...": ("web-browser", "W", "#2563eb"),
         "Fonctionnalités disponibles (v1.0)": ("task-complete", "✔", "#16a34a"),
         "À propos de Mini-Excel": ("help-about", "i", "#475569"),
     }
@@ -2637,6 +2649,10 @@ class MainWindow(QMainWindow):
     def _install_application(self) -> None:
         """Ajoute l'application au bureau / menu des applications (Linux)."""
         install_desktop_application(self)
+
+    def _open_project_website(self) -> None:
+        """Ouvre la page de présentation (landing page) dans le navigateur."""
+        QDesktopServices.openUrl(QUrl(PROJECT_WEBSITE_URL))
 
     def _open_system_settings(self) -> None:
         """Ouvre le panneau des paramètres système (version, dates, licences)."""
