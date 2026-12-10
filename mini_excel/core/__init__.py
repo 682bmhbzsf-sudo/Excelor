@@ -46,6 +46,18 @@ from .formula_parser import (
     shift_formula_by_offset,
 )
 from .history import HistoryManager
+from .macro_runner import MacroRecorder, execute_macro
+from .macros import (
+    MACRO_STEP_TYPES,
+    MacroDefinition,
+    MacroError,
+    MacroExecutionResult,
+    MacroStep,
+    PersonalMacroLibrary,
+    default_macro_library_path,
+    export_macro_to_json,
+    import_macro_from_json,
+)
 from .style import BUILTIN_NUMBER_FORMATS, CellStyle, format_cell_value
 from .workbook import Workbook, cell_ref, col_index_to_letter, letter_to_col_index
 from .worksheet import Worksheet
@@ -67,6 +79,13 @@ __all__ = [
     "FunctionDoc",
     "FunctionRegistry",
     "HistoryManager",
+    "MACRO_STEP_TYPES",
+    "MacroDefinition",
+    "MacroError",
+    "MacroExecutionResult",
+    "MacroRecorder",
+    "MacroStep",
+    "PersonalMacroLibrary",
     "VALID_CF_OPERATORS",
     "Workbook",
     "Worksheet",
@@ -80,11 +99,15 @@ __all__ = [
     "copy_range",
     "cut_range",
     "default_history_db_path",
+    "default_macro_library_path",
     "distinct_column_values",
     "evaluate_conditional_overrides",
+    "execute_macro",
+    "export_macro_to_json",
     "extract_formula_references",
     "find_cells",
     "format_cell_value",
+    "import_macro_from_json",
     "letter_to_col_index",
     "move_range",
     "parse_formula",

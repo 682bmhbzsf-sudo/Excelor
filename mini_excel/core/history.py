@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from mini_excel.core.macros import MacroDefinition
     from mini_excel.core.workbook import Workbook
     from mini_excel.core.worksheet import Worksheet
 
@@ -17,6 +18,7 @@ class WorkbookSnapshot:
     sheets: list[Worksheet]
     active_sheet_index: int
     description: str
+    macros: list[MacroDefinition] = field(default_factory=list)
 
 
 def _capture_snapshot(workbook: Workbook, description: str) -> WorkbookSnapshot:
@@ -24,6 +26,7 @@ def _capture_snapshot(workbook: Workbook, description: str) -> WorkbookSnapshot:
         sheets=[sheet.clone(sheet.name) for sheet in workbook.sheets],
         active_sheet_index=workbook.active_sheet_index,
         description=description,
+        macros=[m.clone() for m in getattr(workbook, "macros", [])],
     )
 
 
@@ -32,6 +35,7 @@ def _restore_snapshot(workbook: Workbook, snap: WorkbookSnapshot) -> None:
     workbook.active_sheet_index = max(
         0, min(snap.active_sheet_index, len(workbook.sheets) - 1)
     )
+    workbook.macros = [m.clone() for m in snap.macros]
     workbook.recalculate_all()
     workbook.modified = True
 

@@ -46,6 +46,12 @@ from mini_excel.core.data_tools import (
 from mini_excel.core.command_log import CommandHistoryStore
 from mini_excel.core.formula_parser import extract_formula_references
 from mini_excel.core.history import HistoryManager
+from mini_excel.core.macro_runner import MacroRecorder, execute_macro
+from mini_excel.core.macros import (
+    MacroDefinition,
+    MacroError,
+    PersonalMacroLibrary,
+)
 from mini_excel.core.style import CellStyle
 from mini_excel.core.workbook import Workbook, cell_ref, col_index_to_letter
 from mini_excel.fileio.autosave import AutosaveManager, RecoveryEntry
@@ -84,6 +90,7 @@ from mini_excel.ui.dialogs import (
     SortDialog,
 )
 from mini_excel.ui.formula_bar import FormulaBar
+from mini_excel.ui.macro_dialogs import MacroManagerDialog, RecordMacroDialog
 from mini_excel.ui.sheet_tabs import SheetTabBar
 from mini_excel.ui.spreadsheet_model import SpreadsheetModel
 from mini_excel.ui.spreadsheet_view import SpreadsheetView
@@ -106,6 +113,10 @@ class MainWindow(QMainWindow):
         self.workbook = Workbook()
         self.history = HistoryManager(max_steps=50)
         self.command_store = CommandHistoryStore()
+        self.macro_library = PersonalMacroLibrary()
+        self.macro_recorder = MacroRecorder()
+        self._running_macro = False
+        self._macro_quick_actions: list[QAction] = []
         self._keep_command_history_pref: bool | None = (
             self.command_store.get_keep_history_preference()
         )
@@ -130,6 +141,11 @@ class MainWindow(QMainWindow):
         self.sheet_tabs = SheetTabBar(self)
 
         self._status_cell_label = QLabel("A1 | Vide")
+        self._status_macro_label = QLabel("")
+        self._status_macro_label.setStyleSheet(
+            "color: #dc2626; font-weight: 700; padding: 0 8px;"
+        )
+        self._status_macro_label.setVisible(False)
         self._status_dims_label = QLabel("")
 
         self._setup_ui()
@@ -168,6 +184,7 @@ class MainWindow(QMainWindow):
 
         status = self.statusBar()
         status.addWidget(self._status_cell_label, stretch=1)
+        status.addPermanentWidget(self._status_macro_label)
         status.addPermanentWidget(self._status_dims_label)
 
         self.setStyleSheet(
@@ -557,6 +574,27 @@ class MainWindow(QMainWindow):
         act_dedup.triggered.connect(self._open_remove_duplicates_dialog)
         data_menu.addAction(act_dedup)
 
+        # Menu Macros
+        self.macros_menu = menubar.addMenu("&Macros")
+        self.action_macro_manager = QAction("Gestionnaire de macros...", self)
+        self.action_macro_manager.setShortcut(QKeySequence("Alt+F8"))
+        self.action_macro_manager.triggered.connect(self._open_macro_manager)
+        self.macros_menu.addAction(self.action_macro_manager)
+
+        self.action_macro_record = QAction("Enregistrer une macro...", self)
+        self.action_macro_record.triggered.connect(self._toggle_macro_recording)
+        self.macros_menu.addAction(self.action_macro_record)
+
+        self.action_macro_relative = QAction(
+            "Utiliser les références relatives", self, checkable=True
+        )
+        self.action_macro_relative.setChecked(False)
+        self.action_macro_relative.toggled.connect(self._set_macro_relative_mode)
+        self.macros_menu.addAction(self.action_macro_relative)
+
+        self._macros_separator = self.macros_menu.addSeparator()
+        self._rebuild_macros_menu()
+
         # Menu Aide
         help_menu = menubar.addMenu("Ai&de")
         self.action_functions_help = QAction("Catalogue des fonctions (fx)...", self)
@@ -647,6 +685,7 @@ class MainWindow(QMainWindow):
         self.model.sheetModified.connect(self._on_workbook_modified)
         self.model.historyChanged.connect(self._update_undo_redo_actions)
         self.model.commandLogged.connect(self._log_command)
+        self.model.macroActionCaptured.connect(self._on_model_macro_action)
         self.view.geometryModified.connect(self._on_workbook_modified)
         self.view.activeCellChanged.connect(self._on_active_cell_changed)
         self.view.copyRequested.connect(self._copy_selection)
@@ -728,6 +767,7 @@ class MainWindow(QMainWindow):
         )
         self._update_undo_redo_actions()
         self._update_window_title()
+        self._rebuild_macros_menu()
         r, c = sheet.active_cell
         self._on_active_cell_changed(r, c)
 
@@ -1194,6 +1234,8 @@ class MainWindow(QMainWindow):
         self.chart_panel.set_worksheet(sheet)
         r, c = sheet.active_cell
         self._on_active_cell_changed(r, c)
+        if self.macro_recorder.active and not self._running_macro:
+            self.macro_recorder.record_step("select_sheet", {"name": sheet.name})
 
     def _add_sheet(self) -> None:
         self.history.record(self.workbook, "Ajouter une feuille")
@@ -1202,6 +1244,8 @@ class MainWindow(QMainWindow):
         self._sync_after_workbook_change()
         new_name = self.workbook.active_sheet.name
         self._log_command("Feuilles", "Ajouter une feuille", new_name, new_name)
+        if self.macro_recorder.active and not self._running_macro:
+            self.macro_recorder.record_step("add_sheet", {"name": new_name})
         self.statusBar().showMessage(f"Feuille '{new_name}' ajoutée.", 3000)
 
     def _rename_sheet(self, index: int) -> None:
@@ -1225,13 +1269,16 @@ class MainWindow(QMainWindow):
             return
         self._autosave_dirty = True
         self._sync_after_workbook_change()
+        final_name = self.workbook.sheets[index].name
         self._log_command(
             "Feuilles",
             "Renommer la feuille",
-            self.workbook.sheets[index].name,
-            self.workbook.sheets[index].name,
+            final_name,
+            final_name,
             current_name,
         )
+        if self.macro_recorder.active and not self._running_macro:
+            self.macro_recorder.record_step("rename_sheet", {"name": final_name})
 
     def _duplicate_sheet(self, index: int) -> None:
         if not 0 <= index < len(self.workbook.sheets):
@@ -1485,6 +1532,18 @@ class MainWindow(QMainWindow):
             target_lbl,
             f"depuis {src_lbl}",
         )
+        if self.macro_recorder.active and not self._running_macro:
+            self.macro_recorder.record_autofill(
+                src_r1,
+                src_c1,
+                src_r2,
+                src_c2,
+                dst_r1,
+                dst_c1,
+                dst_r2,
+                dst_c2,
+                copy_only=copy_only,
+            )
         self.statusBar().showMessage(
             f"Série étendue : {target_lbl}.",
             3500,
@@ -1517,6 +1576,8 @@ class MainWindow(QMainWindow):
             self._update_window_title()
             rng_lbl = f"{cell_ref(r1, c1)}:{cell_ref(r2, c2)}"
             self._log_command("Format", "Fusionner les cellules", rng_lbl)
+            if self.macro_recorder.active and not self._running_macro:
+                self.macro_recorder.record_range_action("merge_cells", [(r1, c1), (r2, c2)])
             self.statusBar().showMessage(
                 f"Cellules fusionnées : {rng_lbl}.", 3000
             )
@@ -1535,6 +1596,8 @@ class MainWindow(QMainWindow):
         self._update_undo_redo_actions()
         self._update_window_title()
         self._log_command("Format", "Scinder les cellules", f"{cell_ref(r1, c1)}:{cell_ref(r2, c2)}")
+        if self.macro_recorder.active and not self._running_macro:
+            self.macro_recorder.record_range_action("unmerge_cells", [(r1, c1), (r2, c2)])
         self.statusBar().showMessage(f"{removed} fusion(s) scindée(s).", 3000)
 
     def _run_autosave(self) -> None:
@@ -1627,6 +1690,16 @@ class MainWindow(QMainWindow):
             f"Colonne {col_index_to_letter(key_col)}",
             "Croissant" if ascending else "Décroissant",
         )
+        if self.macro_recorder.active and not self._running_macro:
+            self.macro_recorder.record_step(
+                "sort",
+                {
+                    "key_col": key_col,
+                    "ascending": ascending,
+                    "start_row": start_row,
+                    "mode": mode,
+                },
+            )
         self.statusBar().showMessage(f"Tri terminé ({moved} ligne(s) déplacée(s)).", 4000)
 
     def _quick_sort(self, *, ascending: bool) -> None:
@@ -1656,6 +1729,16 @@ class MainWindow(QMainWindow):
             f"Colonne {col_index_to_letter(key_col)}",
             f"{moved} ligne(s)",
         )
+        if self.macro_recorder.active and not self._running_macro:
+            self.macro_recorder.record_step(
+                "sort",
+                {
+                    "key_col": key_col,
+                    "ascending": ascending,
+                    "start_row": 1,
+                    "mode": "auto",
+                },
+            )
         self.statusBar().showMessage(
             f"Tri {sens} sur {col_index_to_letter(key_col)} ({moved} ligne(s) déplacée(s)).",
             4000,
@@ -1712,6 +1795,8 @@ class MainWindow(QMainWindow):
         self.view.sync_hidden_rows(sheet)
         self._update_window_title()
         self._log_command("Données", "Effacer tous les filtres", sheet.name)
+        if self.macro_recorder.active and not self._running_macro:
+            self.macro_recorder.record_step("clear_filters", {})
         self.statusBar().showMessage("Tous les filtres ont été effacés.", 3000)
 
     def _open_find_dialog(self) -> None:
@@ -1799,6 +1884,11 @@ class MainWindow(QMainWindow):
             self._update_window_title()
             cols_txt = ", ".join(col_index_to_letter(c) for c in key_cols)
             self._log_command("Données", "Supprimer les doublons", cols_txt, f"{removed} ligne(s)")
+            if self.macro_recorder.active and not self._running_macro:
+                self.macro_recorder.record_step(
+                    "remove_duplicates",
+                    {"key_cols": key_cols, "start_row": 1 if skip_header else 0},
+                )
         else:
             self.history.undo(self.workbook)
         QMessageBox.information(
@@ -2056,6 +2146,261 @@ class MainWindow(QMainWindow):
         elif mode == "formula_bar":
             self.formula_bar.insert_example(payload)
 
+    # ------------------------------------------------------------------
+    # Gestion et enregistrement des macros (Alt+F8)
+    # ------------------------------------------------------------------
+
+    def _on_model_macro_action(self, kind: str, payload: dict[str, Any]) -> None:
+        if not self.macro_recorder.active or self._running_macro:
+            return
+        if kind == "set_cell":
+            self.macro_recorder.record_set_cell(
+                int(payload["row"]),
+                int(payload["col"]),
+                str(payload["value"]),
+            )
+        elif kind == "clear_range":
+            self.macro_recorder.record_range_action("clear_range", payload["coords"])
+        elif kind == "apply_style":
+            self.macro_recorder.record_range_action(
+                "apply_style",
+                payload["coords"],
+                payload.get("updates"),
+            )
+        elif kind == "apply_number_format":
+            self.macro_recorder.record_range_action(
+                "apply_number_format",
+                payload["coords"],
+                {"number_format": payload.get("number_format")},
+            )
+        elif kind == "apply_border":
+            self.macro_recorder.record_range_action(
+                "apply_border",
+                payload["coords"],
+                {
+                    "preset": payload.get("preset", "all"),
+                    "color": payload.get("color", "#1e293b"),
+                    "line_style": payload.get("line_style", "thin"),
+                },
+            )
+        elif kind == "clear_formatting":
+            self.macro_recorder.record_range_action("clear_formatting", payload["coords"])
+        elif kind in ("insert_row", "delete_row", "insert_col", "delete_col"):
+            idx = int(payload["index"])
+            if self.macro_recorder.relative_mode:
+                ar, ac = self.macro_recorder._anchor
+                if "row" in kind:
+                    self.macro_recorder.record_step(
+                        kind, {"relative": True, "row_offset": idx - ar}
+                    )
+                else:
+                    self.macro_recorder.record_step(
+                        kind, {"relative": True, "col_offset": idx - ac}
+                    )
+            else:
+                self.macro_recorder.record_step(kind, {"index": idx})
+        self._update_macro_record_ui()
+
+    def _rebuild_macros_menu(self) -> None:
+        if not hasattr(self, "macros_menu"):
+            return
+        for act in self._macro_quick_actions:
+            self.macros_menu.removeAction(act)
+        self._macro_quick_actions.clear()
+
+        all_macros = list(self.workbook.macros) + self.macro_library.load_macros()
+        if not all_macros:
+            empty_act = QAction("(Aucune macro disponible)", self)
+            empty_act.setEnabled(False)
+            self.macros_menu.addAction(empty_act)
+            self._macro_quick_actions.append(empty_act)
+            return
+
+        for macro in all_macros:
+            scope_tag = "Classeur" if macro.scope == "workbook" else "Perso"
+            act = QAction(f"▶ {macro.name}  [{scope_tag}]", self)
+            if macro.shortcut:
+                act.setShortcut(QKeySequence(macro.shortcut))
+            if macro.description:
+                act.setToolTip(macro.description)
+            act.triggered.connect(lambda _checked=False, m=macro.clone(): self._run_macro(m))
+            self.macros_menu.addAction(act)
+            self._macro_quick_actions.append(act)
+
+    def _update_macro_record_ui(self) -> None:
+        if self.macro_recorder.active:
+            self.action_macro_record.setText(
+                f"Arrêter l'enregistrement ({self.macro_recorder.macro_name})"
+            )
+            self._status_macro_label.setText(
+                f"● REC : {self.macro_recorder.macro_name} ({len(self.macro_recorder.steps)} étape(s))"
+            )
+            self._status_macro_label.setVisible(True)
+        else:
+            self.action_macro_record.setText("Enregistrer une macro...")
+            self._status_macro_label.setVisible(False)
+            self._status_macro_label.setText("")
+
+    def _set_macro_relative_mode(self, enabled: bool) -> None:
+        if self.macro_recorder.active:
+            self.macro_recorder.relative_mode = enabled
+            idx = self.view.currentIndex()
+            if idx.isValid():
+                self.macro_recorder._anchor = (idx.row(), idx.column())
+        self.statusBar().showMessage(
+            "Enregistrement de macro en références relatives activé."
+            if enabled
+            else "Enregistrement de macro en références absolues activé.",
+            3000,
+        )
+
+    def _toggle_macro_recording(self) -> None:
+        if self.macro_recorder.active:
+            macro = self.macro_recorder.stop()
+            self._update_macro_record_ui()
+            if not macro.steps:
+                QMessageBox.information(
+                    self,
+                    "Enregistrement terminé",
+                    "Aucune action n'a été enregistrée ; la macro vide n'a pas été sauvegardée.",
+                )
+                return
+            if macro.scope == "workbook":
+                self.workbook.upsert_macro(macro)
+                self._autosave_dirty = True
+                self._update_window_title()
+            else:
+                self.macro_library.upsert_macro(macro)
+            self._rebuild_macros_menu()
+            self._log_command(
+                "Macros",
+                "Enregistrer une macro",
+                macro.name,
+                f"{len(macro.steps)} étape(s)",
+            )
+            self.statusBar().showMessage(
+                f"Macro « {macro.name} » enregistrée ({len(macro.steps)} étape(s)).",
+                5000,
+            )
+            return
+
+        existing_count = len(self.workbook.macros) + len(self.macro_library.load_macros())
+        dlg = RecordMacroDialog(suggested_name=f"Macro_{existing_count + 1}", parent=self)
+        dlg.relative_chk.setChecked(self.action_macro_relative.isChecked())
+        if dlg.exec() != dlg.DialogCode.Accepted:
+            return
+        name, desc, shortcut, scope, rel_mode = dlg.record_params()
+        self.action_macro_relative.blockSignals(True)
+        self.action_macro_relative.setChecked(rel_mode)
+        self.action_macro_relative.blockSignals(False)
+
+        idx = self.view.currentIndex()
+        anchor = (
+            (idx.row(), idx.column())
+            if idx.isValid()
+            else self.workbook.active_sheet.active_cell
+        )
+        self.macro_recorder.start(
+            name=name,
+            description=desc,
+            shortcut=shortcut,
+            scope=scope,
+            relative_mode=rel_mode,
+            anchor=anchor,
+        )
+        self._update_macro_record_ui()
+        self.statusBar().showMessage(
+            f"Enregistrement de la macro « {name} » démarré...", 4000
+        )
+
+    def _open_macro_manager(self) -> None:
+        dlg = MacroManagerDialog(
+            workbook=self.workbook,
+            personal_library=self.macro_library,
+            command_store=self.command_store,
+            parent=self,
+        )
+        accepted = dlg.exec() == dlg.DialogCode.Accepted
+        if dlg.macros_changed:
+            self._autosave_dirty = True
+            self._update_window_title()
+            self._rebuild_macros_menu()
+        if not accepted:
+            return
+        chosen = dlg.chosen_action()
+        if chosen is None:
+            return
+        action_kind, payload = chosen
+        if action_kind == "run":
+            macro, repeat_count = payload
+            self._run_macro(macro, repeat_count=repeat_count)
+        elif action_kind == "start_record":
+            if not self.macro_recorder.active:
+                self._toggle_macro_recording()
+
+    def _run_macro(self, macro: MacroDefinition, *, repeat_count: int = 1) -> None:
+        if self.macro_recorder.active:
+            QMessageBox.information(
+                self,
+                "Enregistrement en cours",
+                "Arrêtez d'abord l'enregistrement en cours avant d'exécuter une macro.",
+            )
+            return
+        idx = self.view.currentIndex()
+        active_cell = (
+            (idx.row(), idx.column())
+            if idx.isValid()
+            else self.workbook.active_sheet.active_cell
+        )
+        sel_bbox = self.view.selected_bounding_box()
+
+        self.history.record(self.workbook, f"Macro : {macro.name}")
+        self._running_macro = True
+        try:
+            result = execute_macro(
+                self.workbook,
+                macro,
+                active_cell=active_cell,
+                selection_bbox=sel_bbox,
+                repeat_count=repeat_count,
+            )
+        except MacroError as exc:
+            self.history.undo(self.workbook)
+            QMessageBox.warning(
+                self,
+                f"Erreur de macro — {macro.name}",
+                str(exc),
+            )
+            return
+        finally:
+            self._running_macro = False
+
+        self._autosave_dirty = True
+        self._sync_after_workbook_change()
+        sel_model = self.view.selectionModel()
+        if sel_model is not None:
+            sr1, sc1, sr2, sc2 = result.final_selection
+            tl = self.model.index(sr1, sc1)
+            br = self.model.index(sr2, sc2)
+            sel_model.setCurrentIndex(
+                self.model.index(*result.final_active_cell),
+                QItemSelectionModel.SelectionFlag.ClearAndSelect,
+            )
+            sel_model.select(
+                QItemSelection(tl, br),
+                QItemSelectionModel.SelectionFlag.ClearAndSelect,
+            )
+        self._log_command(
+            "Macros",
+            "Exécuter la macro",
+            macro.name,
+            f"{result.steps_executed} étape(s) (×{result.iterations})",
+        )
+        msg = f"Macro « {result.macro_name} » exécutée ({result.steps_executed} étape(s))."
+        if result.warnings:
+            msg += f" Avertissement : {result.warnings[0]}"
+        self.statusBar().showMessage(msg, 5000)
+
     def _show_step_status(self) -> None:
         QMessageBox.information(
             self,
@@ -2068,7 +2413,7 @@ class MainWindow(QMainWindow):
             "• Tri cohérent par ligne, filtres sur colonnes, recherche (Ctrl+F), doublons\n"
             "• Graphiques Matplotlib (colonnes, barres, courbes, secteurs) intégrés\n"
             "• Annuler/Rétablir (Ctrl+Z/Y), Copier/Couper/Coller, poignée d'incrémentation\n"
-            "• Historique persistant des commandes (Ctrl+H) et sauvegarde automatique",
+            "• Historique des commandes (Ctrl+H), gestionnaire et enregistreur de macros (Alt+F8)",
         )
 
     def _show_about(self) -> None:

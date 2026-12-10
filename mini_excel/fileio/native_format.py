@@ -19,6 +19,7 @@ from mini_excel.charts.chart_manager import ChartSpec
 from mini_excel.core.cell import Cell
 from mini_excel.core.conditional_format import ConditionalRule
 from mini_excel.core.data_tools import recompute_hidden_rows
+from mini_excel.core.macros import MacroDefinition
 from mini_excel.core.workbook import Workbook
 from mini_excel.core.worksheet import Worksheet
 
@@ -143,6 +144,12 @@ def save_workbook(workbook: Workbook, path: str | Path) -> Path:
                 sheet_json = json.dumps(_serialize_sheet(sheet), ensure_ascii=False, indent=2)
                 archive.writestr(sheet_rel_path, sheet_json.encode("utf-8"))
 
+            if workbook.macros:
+                macros_payload = [m.to_dict() for m in workbook.macros]
+                macros_json = json.dumps(macros_payload, ensure_ascii=False, indent=2)
+                archive.writestr("macros.json", macros_json.encode("utf-8"))
+                manifest["macros_file"] = "macros.json"
+
             manifest_json = json.dumps(manifest, ensure_ascii=False, indent=2)
             archive.writestr("manifest.json", manifest_json.encode("utf-8"))
 
@@ -194,6 +201,17 @@ def load_workbook(path: str | Path) -> Workbook:
             workbook.sheets = sheets
             active_idx = int(manifest.get("active_sheet_index", 0))
             workbook.active_sheet_index = max(0, min(active_idx, len(sheets) - 1))
+            macros_rel = manifest.get("macros_file") or (
+                "macros.json" if "macros.json" in archive.namelist() else None
+            )
+            if macros_rel and macros_rel in archive.namelist():
+                raw_macros = json.loads(archive.read(macros_rel).decode("utf-8"))
+                if isinstance(raw_macros, list):
+                    workbook.macros = [
+                        MacroDefinition.from_dict(item)
+                        for item in raw_macros
+                        if isinstance(item, dict)
+                    ]
             workbook.recalculate_all()
             workbook.file_path = source
             workbook.modified = False

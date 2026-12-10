@@ -31,6 +31,7 @@ class SpreadsheetModel(QAbstractTableModel):
     sheetModified = Signal()
     historyChanged = Signal()
     commandLogged = Signal(str, str, str, str, str)
+    macroActionCaptured = Signal(str, object)
 
     def __init__(
         self,
@@ -321,6 +322,10 @@ class SpreadsheetModel(QAbstractTableModel):
             else:
                 cat, act = "Saisie", "Saisie valeur"
             self.commandLogged.emit(cat, act, cell_ref(row, col), raw_str, before)
+            self.macroActionCaptured.emit(
+                "set_cell",
+                {"row": row, "col": col, "value": raw_str},
+            )
         return True
 
     def clear_indexes(self, indexes: list[QModelIndex]) -> bool:
@@ -345,6 +350,7 @@ class SpreadsheetModel(QAbstractTableModel):
             "",
             "",
         )
+        self.macroActionCaptured.emit("clear_range", {"coords": list(coords)})
         return True
 
     def apply_style(self, coords: list[tuple[int, int]], **style_updates: Any) -> None:
@@ -363,6 +369,10 @@ class SpreadsheetModel(QAbstractTableModel):
             self._format_coords_target(coords),
             summary,
             "",
+        )
+        self.macroActionCaptured.emit(
+            "apply_style",
+            {"coords": list(coords), "updates": dict(style_updates)},
         )
 
     def apply_number_format(
@@ -384,6 +394,10 @@ class SpreadsheetModel(QAbstractTableModel):
             self._format_coords_target(coords),
             number_format or "Standard",
             "",
+        )
+        self.macroActionCaptured.emit(
+            "apply_number_format",
+            {"coords": list(coords), "number_format": number_format},
         )
 
     def apply_border_preset(
@@ -410,6 +424,15 @@ class SpreadsheetModel(QAbstractTableModel):
             preset,
             "",
         )
+        self.macroActionCaptured.emit(
+            "apply_border",
+            {
+                "coords": list(coords),
+                "preset": preset,
+                "color": color,
+                "line_style": line_style,
+            },
+        )
 
     def clear_formatting(self, coords: list[tuple[int, int]]) -> None:
         """Efface uniquement la mise en forme des coordonnées données."""
@@ -434,6 +457,7 @@ class SpreadsheetModel(QAbstractTableModel):
                 "",
                 "",
             )
+            self.macroActionCaptured.emit("clear_formatting", {"coords": list(coords)})
 
     def insert_row(self, row_idx: int) -> None:
         """Insère une ligne, décale les formules et recalcule le classeur."""
@@ -445,6 +469,7 @@ class SpreadsheetModel(QAbstractTableModel):
         self._emit_recalculated(updated)
         self.sheetModified.emit()
         self.commandLogged.emit("Structure", "Insérer ligne", f"Ligne {row_idx + 1}", "", "")
+        self.macroActionCaptured.emit("insert_row", {"index": row_idx})
 
     def delete_row(self, row_idx: int) -> bool:
         """Supprime une ligne si le tableau conserve au moins une ligne."""
@@ -458,6 +483,7 @@ class SpreadsheetModel(QAbstractTableModel):
         self._emit_recalculated(updated)
         self.sheetModified.emit()
         self.commandLogged.emit("Structure", "Supprimer ligne", f"Ligne {row_idx + 1}", "", "")
+        self.macroActionCaptured.emit("delete_row", {"index": row_idx})
         return True
 
     def insert_col(self, col_idx: int) -> None:
@@ -476,6 +502,7 @@ class SpreadsheetModel(QAbstractTableModel):
             "",
             "",
         )
+        self.macroActionCaptured.emit("insert_col", {"index": col_idx})
 
     def delete_col(self, col_idx: int) -> bool:
         """Supprime une colonne si le tableau conserve au moins une colonne."""
@@ -495,4 +522,5 @@ class SpreadsheetModel(QAbstractTableModel):
             "",
             "",
         )
+        self.macroActionCaptured.emit("delete_col", {"index": col_idx})
         return True

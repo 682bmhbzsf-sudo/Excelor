@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .calculation import CalculationEngine, CellCoord
+from .macros import MacroDefinition
 from .worksheet import Worksheet
 
 
@@ -47,6 +48,7 @@ class Workbook:
         self.active_sheet_index: int = 0
         self.file_path: Path | None = None
         self.modified: bool = False
+        self.macros: list[MacroDefinition] = []
         self.calculation_engine = CalculationEngine(self)
 
     @property
@@ -270,3 +272,36 @@ class Workbook:
         self.sheets.insert(to_index, sheet)
         self.active_sheet_index = self.sheets.index(active_sheet)
         self.modified = True
+
+    def upsert_macro(self, macro: MacroDefinition) -> MacroDefinition:
+        """Ajoute ou met à jour une macro attachée à ce classeur."""
+        stored = macro.clone(new_scope="workbook")
+        for idx, existing in enumerate(self.macros):
+            if (
+                existing.macro_id == stored.macro_id
+                or existing.name.casefold() == stored.name.casefold()
+            ):
+                stored.macro_id = existing.macro_id
+                self.macros[idx] = stored
+                self.modified = True
+                return stored
+        self.macros.append(stored)
+        self.modified = True
+        return stored
+
+    def remove_macro(self, macro_id: str) -> bool:
+        """Supprime une macro du classeur par son identifiant."""
+        before = len(self.macros)
+        self.macros = [m for m in self.macros if m.macro_id != macro_id]
+        if len(self.macros) != before:
+            self.modified = True
+            return True
+        return False
+
+    def find_macro(self, name: str) -> MacroDefinition | None:
+        """Recherche une macro du classeur par son nom (insensible à la casse)."""
+        target = name.strip().casefold()
+        for macro in self.macros:
+            if macro.name.casefold() == target:
+                return macro
+        return None
