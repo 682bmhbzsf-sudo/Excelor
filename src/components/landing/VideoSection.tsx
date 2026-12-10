@@ -21,7 +21,7 @@ export default function VideoSection() {
             <div className="relative aspect-video">
               <iframe
                 className="absolute inset-0 h-full w-full"
-                src="https://www.youtube.com/embed/f2kZkybA5NY?si=PW2r2QdDGLa9X4K9"
+                src="https://www.youtube.com/embed/FdqGGIbQqKo?si=jVqJlV24lNOtX60y"
                 title="Tutoriel Mini-Excel : apprendre le tableur en 4 minutes"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 referrerPolicy="strict-origin-when-cross-origin"
