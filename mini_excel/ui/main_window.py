@@ -95,6 +95,7 @@ from mini_excel.ui.macro_dialogs import MacroManagerDialog, RecordMacroDialog
 from mini_excel.ui.sheet_tabs import SheetTabBar
 from mini_excel.ui.spreadsheet_model import SpreadsheetModel
 from mini_excel.ui.spreadsheet_view import SpreadsheetView
+from mini_excel.ui.system_settings import SystemSettingsDialog
 
 _DATA_TYPE_LABELS: dict[CellDataType, str] = {
     CellDataType.EMPTY: "Vide",
@@ -610,6 +611,10 @@ class MainWindow(QMainWindow):
         self.action_roadmap = QAction("Fonctionnalités disponibles (v1.0)", self)
         self.action_roadmap.triggered.connect(self._show_step_status)
         help_menu.addAction(self.action_roadmap)
+
+        self.action_settings = QAction("&Paramètres système...", self)
+        self.action_settings.triggered.connect(self._open_system_settings)
+        help_menu.addAction(self.action_settings)
 
         self.action_about = QAction("À propos de Mini-Excel", self)
         self.action_about.triggered.connect(self._show_about)
@@ -2429,6 +2434,11 @@ class MainWindow(QMainWindow):
         if result.warnings:
             msg += f" Avertissement : {result.warnings[0]}"
         self.statusBar().showMessage(msg, 5000)
+
+    def _open_system_settings(self) -> None:
+        """Ouvre le panneau des paramètres système (version, dates, licences)."""
+        dlg = SystemSettingsDialog(self)
+        dlg.exec()
 
     def _open_documentation(self) -> None:
         """Ouvre la documentation complète de l'application (non modale)."""

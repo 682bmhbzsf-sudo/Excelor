@@ -93,6 +93,7 @@ dans cette documentation. Appuyez sur <kbd>F1</kbd> à tout moment pour la rouvr
   <tr><td><b>Grille</b></td><td>Zone de saisie principale, avec en-têtes de lignes et de colonnes, poignée d'incrémentation et menu contextuel (clic droit).</td></tr>
   <tr><td><b>Panneau des graphiques</b></td><td>Panneau latéral listant les graphiques de la feuille. Activé automatiquement à la création d'un graphique, ou via Affichage → Panneau des graphiques.</td></tr>
   <tr><td><b>Onglets de feuilles</b></td><td>Navigation multi-feuilles : clic pour changer de feuille, double-clic pour renommer, menu contextuel pour dupliquer, supprimer ou déplacer.</td></tr>
+  <tr><td><b>Paramètres système</b></td><td>Aide → Paramètres système… : version de l'application, date de la version courante, date de sortie officielle, date de la dernière vérification (bouton « Vérifier maintenant ») et liste complète des bibliothèques open source avec leurs licences.</td></tr>
   <tr><td><b>Barre d'état</b></td><td>Cellule active et son type (Nombre, Texte, Formule, erreur…), dimensions de la feuille, indicateur <b>● REC</b> pendant un enregistrement de macro, messages temporaires.</td></tr>
 </table>
 
