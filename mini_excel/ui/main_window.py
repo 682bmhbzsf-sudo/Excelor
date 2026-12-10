@@ -7,7 +7,17 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QItemSelection, QItemSelectionModel, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QColor, QFont, QKeySequence
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QCloseEvent,
+    QColor,
+    QFont,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QColorDialog,
@@ -620,6 +630,153 @@ class MainWindow(QMainWindow):
         self.action_about.triggered.connect(self._show_about)
         help_menu.addAction(self.action_about)
 
+        self._apply_menu_icons()
+
+    # ------------------------------------------------------------------
+    # Icônes des menus, du hamburger et des actions (thème système, sinon glyphe)
+    # ------------------------------------------------------------------
+
+    _ICON_MAP: dict[str, tuple[str, str, str]] = {
+        # Catégories (barre de menus + hamburger)
+        "&Fichier": ("folder", "▤", "#2563eb"),
+        "&Édition": ("accessories-text-editor", "✎", "#16a34a"),
+        "&Affichage": ("video-display", "◱", "#7c3aed"),
+        "&Insertion": ("list-add", "+", "#0891b2"),
+        "F&ormat": ("preferences-desktop-font", "F", "#d97706"),
+        "&Données": ("view-filter", "▽", "#dc2626"),
+        "&Macros": ("media-record", "●", "#db2777"),
+        "Ai&de": ("help-browser", "?", "#475569"),
+        # Sous-menus
+        "Importer": ("document-import", "↧", "#2563eb"),
+        "Exporter": ("document-export", "↥", "#2563eb"),
+        "Alignement": ("format-justify-center", "≡", "#d97706"),
+        "Bordures": ("border-all", "▢", "#d97706"),
+        "Format de nombre": ("format-number", "#", "#d97706"),
+        # Fichier
+        "&Nouveau classeur": ("document-new", "▣", "#2563eb"),
+        "&Ouvrir...": ("document-open", "▢", "#2563eb"),
+        "&Enregistrer": ("document-save", "▼", "#2563eb"),
+        "Enregistrer &sous...": ("document-save-as", "▼+", "#2563eb"),
+        "Classeur Excel (.xlsx)...": ("application-vnd.oasis.opendocument.spreadsheet", "X", "#16a34a"),
+        "Fichier CSV (.csv)...": ("text-x-generic", "C", "#16a34a"),
+        "Feuille active en CSV (.csv)...": ("text-x-generic", "C", "#16a34a"),
+        "Feuille active en PDF (.pdf)...": ("application-pdf", "P", "#dc2626"),
+        "Mise en page...": ("document-page-setup", "◱", "#2563eb"),
+        "Aperçu avant impression...": ("document-print-preview", "⌕", "#2563eb"),
+        "Imprimer...": ("document-print", "⎙", "#2563eb"),
+        "&Quitter": ("application-exit", "✕", "#dc2626"),
+        # Édition
+        "Annuler": ("edit-undo", "↺", "#d97706"),
+        "Rétablir": ("edit-redo", "↻", "#16a34a"),
+        "Couper": ("edit-cut", "✂", "#dc2626"),
+        "Copier": ("edit-copy", "⧉", "#2563eb"),
+        "Coller": ("edit-paste", "📋", "#16a34a"),
+        "Incrémenter vers le bas (+1)": ("edit-fill", "↓+", "#0891b2"),
+        "Modifier la cellule": ("accessories-text-editor", "F2", "#16a34a"),
+        "Effacer le contenu": ("edit-clear", "⌫", "#dc2626"),
+        "Renommer la feuille active...": ("edit-rename", "R", "#7c3aed"),
+        "Rechercher...": ("edit-find", "⌕", "#2563eb"),
+        "Historique des commandes...": ("view-history", "⏱", "#475569"),
+        "Conserver l'historique des commandes": ("view-history", "⏱", "#475569"),
+        # Affichage
+        "Barre d'outils": ("toolbar", "▤", "#475569"),
+        "Barre de formule": ("input-keyboard", "fx", "#0891b2"),
+        "Panneau des graphiques": ("office-chart-line", "▦", "#0891b2"),
+        "Barre d'état": ("dialog-information", "⋮", "#475569"),
+        # Insertion
+        "Insérer une ligne": ("insert-table-row", "R+", "#0891b2"),
+        "Insérer une colonne": ("insert-table-column", "C+", "#0891b2"),
+        "Supprimer la ligne active": ("list-remove", "R−", "#dc2626"),
+        "Supprimer la colonne active": ("list-remove", "C−", "#dc2626"),
+        "Ajouter une feuille": ("tab-new", "T+", "#0891b2"),
+        "Fonction (fx)...": ("insert-math-expression", "fx", "#7c3aed"),
+        "Catalogue des fonctions (fx)...": ("insert-math-expression", "fx", "#7c3aed"),
+        "Graphique...": ("office-chart-bar", "▦", "#d97706"),
+        # Format
+        "Format de cellule...": ("preferences-desktop-font", "F", "#d97706"),
+        "Gras": ("format-text-bold", "G", "#0f172a"),
+        "Italique": ("format-text-italic", "I", "#0f172a"),
+        "Souligné": ("format-text-underline", "S", "#0f172a"),
+        "Couleur du texte...": ("format-text-color", "A", "#dc2626"),
+        "Couleur de fond...": ("fill-color", "█", "#eab308"),
+        "Aligner à gauche": ("format-justify-left", "⇤", "#d97706"),
+        "Centrer": ("format-justify-center", "≡", "#d97706"),
+        "Aligner à droite": ("format-justify-right", "⇥", "#d97706"),
+        "Aligner en haut": ("format-align-vertical-top", "↑", "#d97706"),
+        "Centrer verticalement": ("format-align-vertical-center", "•", "#d97706"),
+        "Aligner en bas": ("format-align-vertical-bottom", "↓", "#d97706"),
+        "Toutes les bordures": ("border-all", "▦", "#d97706"),
+        "Contour extérieur": ("border-outline", "▢", "#d97706"),
+        "Bordure inférieure": ("border-bottom", "▁", "#d97706"),
+        "Aucune bordure": ("border-none", "∅", "#94a3b8"),
+        "Standard": ("format-number", "1", "#d97706"),
+        "Nombre (1 234,56)": ("format-number", "#", "#d97706"),
+        "Monétaire (€)": ("currency-eur", "€", "#16a34a"),
+        "Pourcentage (%)": ("format-percent", "%", "#2563eb"),
+        "Date (JJ/MM/AAAA)": ("office-calendar", "D", "#7c3aed"),
+        "Format personnalisé...": ("preferences-other", "⚙", "#d97706"),
+        "Fusionner les cellules": ("merge-cells", "⊞", "#0891b2"),
+        "Scinder les cellules": ("split-cells", "⊟", "#dc2626"),
+        "Effacer la mise en forme": ("edit-clear-all", "↺", "#94a3b8"),
+        "Mise en forme conditionnelle...": ("color-management", "✱", "#db2777"),
+        # Données
+        "Trier...": ("view-sort", "S", "#2563eb"),
+        "Tri rapide croissant (A → Z)": ("view-sort-ascending", "↑", "#16a34a"),
+        "Tri rapide décroissant (Z → A)": ("view-sort-descending", "↓", "#dc2626"),
+        "Filtrer la colonne active...": ("view-filter", "▽", "#2563eb"),
+        "Effacer tous les filtres": ("edit-clear", "✕", "#94a3b8"),
+        "Supprimer les doublons...": ("edit-delete", "⋯", "#dc2626"),
+        # Macros
+        "Gestionnaire de macros...": ("system-run", "▶", "#db2777"),
+        "Enregistrer une macro...": ("media-record", "●", "#dc2626"),
+        "Utiliser les références relatives": ("media-playback-start", "R", "#475569"),
+        # Aide
+        "&Documentation complète...": ("help-contents", "?", "#2563eb"),
+        "&Paramètres système...": ("preferences-system", "⚙", "#475569"),
+        "Fonctionnalités disponibles (v1.0)": ("task-complete", "✔", "#16a34a"),
+        "À propos de Mini-Excel": ("help-about", "i", "#475569"),
+    }
+
+    def _glyph_icon(self, text: str, color: str) -> QIcon:
+        """Dessine un glyphe coloré comme icône de secours."""
+        pixmap = QPixmap(24, 24)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        font = QFont()
+        font.setPixelSize(15)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(QColor(color))
+        painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, text)
+        painter.end()
+        return QIcon(pixmap)
+
+    def _menu_icon(self, theme: str, glyph: str, color: str) -> QIcon:
+        icon = QIcon.fromTheme(theme)
+        return icon if not icon.isNull() else self._glyph_icon(glyph, color)
+
+    def _apply_menu_icons(self) -> None:
+        """Applique une icône à chaque menu et action, d'après son libellé."""
+
+        def walk(menu: QMenu) -> None:
+            for action in menu.actions():
+                submenu = action.menu()
+                if submenu is not None:
+                    walk(submenu)
+                spec = self._ICON_MAP.get(action.text())
+                if spec is not None:
+                    action.setIcon(self._menu_icon(*spec))
+
+        for menu_action in self.menuBar().actions():
+            top_menu = menu_action.menu()
+            if top_menu is None:
+                continue
+            spec = self._ICON_MAP.get(top_menu.title())
+            if spec is not None:
+                top_menu.setIcon(self._menu_icon(*spec))
+            walk(top_menu)
+
     def _create_toolbar(self) -> None:
         self.main_toolbar = QToolBar("Barre d'outils principale", self)
         self.main_toolbar.setMovable(False)
@@ -661,6 +818,8 @@ class MainWindow(QMainWindow):
 
         border_btn = QToolButton(self)
         border_btn.setText("Bordures")
+        border_btn.setToolTip("Bordures")
+        border_btn.setIcon(self._menu_icon("border-all", "▢", "#d97706"))
         border_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         border_btn.setMenu(self.border_menu)
         self.main_toolbar.addWidget(border_btn)
@@ -692,13 +851,21 @@ class MainWindow(QMainWindow):
         if view_menu is not None:
             action_toggle_toolbar = self.main_toolbar.toggleViewAction()
             action_toggle_toolbar.setText("Barre d'outils")
+            toggle_spec = self._ICON_MAP.get("Barre d'outils")
+            if toggle_spec is not None:
+                action_toggle_toolbar.setIcon(self._menu_icon(*toggle_spec))
             view_menu.insertAction(self.action_toggle_formula_bar, action_toggle_toolbar)
+
+        # Façon LibreOffice : boutons icônes seuls (les libellés restent dans
+        # les menus et les info-bulles)
+        self.main_toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
 
     def _create_hamburger_button(self) -> None:
         """Ajoute le bouton ☰ regroupant toutes les fonctionnalités par catégorie."""
         self.hamburger_button = QToolButton(self)
         self.hamburger_button.setText("☰")
         self.hamburger_button.setToolTip("Toutes les fonctionnalités, par catégorie")
+        self.hamburger_button.setIcon(self._menu_icon("open-menu", "☰", "#1d4ed8"))
         self.hamburger_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.hamburger_button.setStyleSheet(
             "QToolButton { font-size: 15px; font-weight: 700; padding: 3px 10px; }"
@@ -2246,6 +2413,7 @@ class MainWindow(QMainWindow):
         if not all_macros:
             empty_act = QAction("(Aucune macro disponible)", self)
             empty_act.setEnabled(False)
+            empty_act.setIcon(self._menu_icon("dialog-cancel", "∅", "#94a3b8"))
             self.macros_menu.addAction(empty_act)
             self._macro_quick_actions.append(empty_act)
             return
