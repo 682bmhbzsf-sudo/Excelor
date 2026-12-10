@@ -1,0 +1,6 @@
+{
+  "name": "Mini-Excel",
+  "description": "Tableur de bureau autonome en Python et PySide6 pour Linux Debian 13.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
