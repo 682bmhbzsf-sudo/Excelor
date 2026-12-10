@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
+import csv
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
     QCheckBox,
     QColorDialog,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFontComboBox,
     QFormLayout,
     QFrame,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -27,12 +32,15 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSplitter,
     QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from mini_excel.charts.chart_manager import CHART_TYPES, ChartSpec
 from mini_excel.core.cell import CellScalar
+from mini_excel.core.command_log import CommandHistoryEntry, CommandHistoryStore
 from mini_excel.core.conditional_format import VALID_CF_OPERATORS, ConditionalRule
 from mini_excel.core.formula_engine import (
     FunctionDoc,
@@ -1176,6 +1184,283 @@ class FunctionBrowserDialog(QDialog):
 
     def chosen_action(self) -> tuple[str, str] | None:
         return self._chosen_action
+
+
+class CommandHistoryDialog(QDialog):
+    """Journal interactif de toutes les commandes et formules tapées."""
+
+    keepPreferenceChanged = Signal(bool)
+
+    def __init__(
+        self,
+        store: CommandHistoryStore,
+        current_workbook_name: str,
+        target_cell_ref: str = "A1",
+        parent: Any = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Historique des commandes")
+        self.resize(880, 540)
+        self._store = store
+        self._current_wb_name = current_workbook_name
+        self._target_cell_ref = target_cell_ref
+        self._chosen_action: tuple[str, str] | None = None
+        self._entries: list[CommandHistoryEntry] = []
+
+        layout = QVBoxLayout(self)
+
+        # Option de conservation persistante
+        pref = self._store.get_keep_history_preference()
+        self.keep_chk = QCheckBox(
+            "Conserver automatiquement l'historique de toutes les commandes tapées (base locale)"
+        )
+        self.keep_chk.setChecked(pref is not False)
+        self.keep_chk.toggled.connect(self._on_keep_toggled)
+        layout.addWidget(self.keep_chk)
+
+        # Barre de recherche et filtres
+        filter_row = QHBoxLayout()
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText(
+            "Rechercher une formule, valeur, action ou cellule (=SOMME, B2...)..."
+        )
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(self._refresh_table)
+
+        self.category_combo = QComboBox()
+        self.category_combo.addItem("Toutes les catégories", "Toutes")
+        default_cats = [
+            "Formule",
+            "Saisie",
+            "Édition",
+            "Format",
+            "Structure",
+            "Données",
+            "Feuilles",
+            "Graphiques",
+            "Historique",
+        ]
+        all_cats = sorted(set(default_cats) | set(self._store.list_categories()))
+        for cat in all_cats:
+            self.category_combo.addItem(cat, cat)
+        self.category_combo.currentIndexChanged.connect(self._refresh_table)
+
+        self.current_wb_chk = QCheckBox(f"Classeur actif ({current_workbook_name})")
+        self.current_wb_chk.toggled.connect(self._refresh_table)
+
+        filter_row.addWidget(QLabel("Rechercher :"))
+        filter_row.addWidget(self.search_edit, stretch=1)
+        filter_row.addWidget(QLabel("Type :"))
+        filter_row.addWidget(self.category_combo)
+        filter_row.addWidget(self.current_wb_chk)
+        layout.addLayout(filter_row)
+
+        # Tableau chronologique (du plus récent au plus ancien)
+        self.table = QTableWidget(0, 6, self)
+        self.table.setHorizontalHeaderLabels(
+            ["Date / Heure", "Catégorie", "Feuille", "Cible", "Action", "Commande / Valeur tapée"]
+        )
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setVisible(False)
+        hdr = self.table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        self.table.itemSelectionChanged.connect(self._update_buttons_state)
+        self.table.itemDoubleClicked.connect(lambda _item: self._apply_to_cell())
+        layout.addWidget(self.table, stretch=1)
+
+        self.summary_label = QLabel("")
+        self.summary_label.setStyleSheet("color: #475569; font-size: 12px;")
+        layout.addWidget(self.summary_label)
+
+        # Boutons d'action
+        btn_row = QHBoxLayout()
+        self.btn_apply = QPushButton(f"Réappliquer dans {self._target_cell_ref}")
+        self.btn_apply.setDefault(True)
+        self.btn_apply.clicked.connect(self._apply_to_cell)
+
+        self.btn_formula_bar = QPushButton("Mettre dans la barre de formule")
+        self.btn_formula_bar.clicked.connect(self._send_to_formula_bar)
+
+        self.btn_copy = QPushButton("Copier")
+        self.btn_copy.clicked.connect(self._copy_selected)
+
+        btn_export = QPushButton("Exporter CSV...")
+        btn_export.clicked.connect(self._export_csv)
+
+        btn_clear = QPushButton("Vider l'historique...")
+        btn_clear.clicked.connect(self._clear_history)
+
+        btn_close = QPushButton("Fermer")
+        btn_close.clicked.connect(self.reject)
+
+        btn_row.addWidget(self.btn_apply)
+        btn_row.addWidget(self.btn_formula_bar)
+        btn_row.addWidget(self.btn_copy)
+        btn_row.addWidget(btn_export)
+        btn_row.addWidget(btn_clear)
+        btn_row.addStretch(1)
+        btn_row.addWidget(btn_close)
+        layout.addLayout(btn_row)
+
+        self._refresh_table()
+
+    def _on_keep_toggled(self, checked: bool) -> None:
+        self._store.set_keep_history_preference(checked)
+        self.keepPreferenceChanged.emit(checked)
+
+    def _refresh_table(self) -> None:
+        wb_filter = self._current_wb_name if self.current_wb_chk.isChecked() else None
+        entries = self._store.query(
+            search=self.search_edit.text(),
+            category=str(self.category_combo.currentData()),
+            workbook_name=wb_filter,
+            limit=1000,
+        )
+        self._entries = entries
+        self.table.setRowCount(len(entries))
+        for row_idx, entry in enumerate(entries):
+            vals = [
+                entry.timestamp,
+                entry.category,
+                entry.sheet_name,
+                entry.target,
+                entry.action,
+                entry.command_text,
+            ]
+            for col_idx, val in enumerate(vals):
+                item = QTableWidgetItem(val)
+                if col_idx == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, entry)
+                self.table.setItem(row_idx, col_idx, item)
+
+        total = self._store.count()
+        self.summary_label.setText(
+            f"{len(entries)} commande(s) affichée(s) — {total} conservée(s) au total."
+        )
+        if entries:
+            self.table.selectRow(0)
+        self._update_buttons_state()
+
+    def _selected_entry(self) -> CommandHistoryEntry | None:
+        row = self.table.currentRow()
+        if 0 <= row < len(self._entries):
+            return self._entries[row]
+        return None
+
+    def _update_buttons_state(self) -> None:
+        entry = self._selected_entry()
+        has_entry = entry is not None
+        can_reapply = (
+            entry is not None
+            and bool(entry.command_text)
+            and (
+                entry.category in ("Formule", "Saisie")
+                or entry.command_text.strip().startswith("=")
+            )
+        )
+        self.btn_apply.setEnabled(can_reapply)
+        self.btn_formula_bar.setEnabled(can_reapply)
+        self.btn_copy.setEnabled(has_entry)
+
+    def _apply_to_cell(self) -> None:
+        entry = self._selected_entry()
+        if entry is None or not entry.command_text:
+            return
+        if not (
+            entry.category in ("Formule", "Saisie")
+            or entry.command_text.strip().startswith("=")
+        ):
+            return
+        self._chosen_action = ("apply", entry.command_text)
+        self.accept()
+
+    def _send_to_formula_bar(self) -> None:
+        entry = self._selected_entry()
+        if entry is None or not entry.command_text:
+            return
+        self._chosen_action = ("formula_bar", entry.command_text)
+        self.accept()
+
+    def _copy_selected(self) -> None:
+        entry = self._selected_entry()
+        if entry is None:
+            return
+        text = entry.command_text or f"{entry.action} ({entry.target})"
+        QApplication.clipboard().setText(text)
+
+    def _export_csv(self) -> None:
+        if not self._entries:
+            QMessageBox.information(
+                self,
+                "Historique vide",
+                "Aucune commande affichée à exporter.",
+            )
+            return
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Exporter l'historique des commandes",
+            "historique_commandes.csv",
+            "Fichier CSV (*.csv)",
+        )
+        if not file_path:
+            return
+        try:
+            with open(file_path, "w", encoding="utf-8-sig", newline="") as handle:
+                writer = csv.writer(handle, delimiter=";")
+                writer.writerow(
+                    [
+                        "Date / Heure",
+                        "Classeur",
+                        "Feuille",
+                        "Catégorie",
+                        "Action",
+                        "Cible",
+                        "Commande / Valeur",
+                        "Valeur précédente",
+                    ]
+                )
+                for e in self._entries:
+                    writer.writerow(
+                        [
+                            e.timestamp,
+                            e.workbook_name,
+                            e.sheet_name,
+                            e.category,
+                            e.action,
+                            e.target,
+                            e.command_text,
+                            e.previous_text,
+                        ]
+                    )
+        except OSError as exc:
+            QMessageBox.critical(self, "Erreur d'export", str(exc))
+
+    def _clear_history(self) -> None:
+        if self._store.count() == 0:
+            return
+        reply = QMessageBox.question(
+            self,
+            "Vider l'historique des commandes",
+            "Supprimer définitivement toutes les commandes conservées dans l'historique ?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._store.clear_all()
+        self._refresh_table()
+
+    def chosen_action(self) -> tuple[str, str] | None:
+        return self._chosen_action
+
 
 
 

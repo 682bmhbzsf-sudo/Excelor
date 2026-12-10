@@ -12,7 +12,7 @@ from mini_excel.core.cell import CellDataType, FormulaError
 from mini_excel.core.conditional_format import evaluate_conditional_overrides
 from mini_excel.core.history import HistoryManager
 from mini_excel.core.style import CellStyle
-from mini_excel.core.workbook import Workbook, col_index_to_letter
+from mini_excel.core.workbook import Workbook, cell_ref, col_index_to_letter
 from mini_excel.core.worksheet import Worksheet
 from mini_excel.ui.cell_delegate import BORDER_ROLE, HIGHLIGHT_ROLE
 
@@ -30,6 +30,7 @@ class SpreadsheetModel(QAbstractTableModel):
 
     sheetModified = Signal()
     historyChanged = Signal()
+    commandLogged = Signal(str, str, str, str, str)
 
     def __init__(
         self,
@@ -276,6 +277,18 @@ class SpreadsheetModel(QAbstractTableModel):
         coords = [(r, c) for sheet_name, r, c in updated_coords if sheet_name == current_name]
         self._emit_cells_changed(coords)
 
+    @staticmethod
+    def _format_coords_target(coords: list[tuple[int, int]]) -> str:
+        if not coords:
+            return ""
+        if len(coords) == 1:
+            return cell_ref(coords[0][0], coords[0][1])
+        r1 = min(r for r, _ in coords)
+        c1 = min(c for _, c in coords)
+        r2 = max(r for r, _ in coords)
+        c2 = max(c for _, c in coords)
+        return f"{cell_ref(r1, c1)}:{cell_ref(r2, c2)}"
+
     def setData(  # noqa: N802
         self,
         index: QModelIndex,
@@ -288,7 +301,8 @@ class SpreadsheetModel(QAbstractTableModel):
         row = index.row()
         col = index.column()
         before = self._worksheet.get_edit_text(row, col)
-        if str(value) == before:
+        raw_str = str(value)
+        if raw_str == before:
             return False
 
         self._record_undo("Saisie cellule")
@@ -298,8 +312,15 @@ class SpreadsheetModel(QAbstractTableModel):
 
         self.dataChanged.emit(index, index)
         self._emit_recalculated(updated)
-        if before != after or str(value) != before:
+        if before != after or raw_str != before:
             self.sheetModified.emit()
+            if raw_str.strip() == "":
+                cat, act = "Édition", "Effacer cellule"
+            elif raw_str.strip().startswith("="):
+                cat, act = "Formule", "Saisie formule"
+            else:
+                cat, act = "Saisie", "Saisie valeur"
+            self.commandLogged.emit(cat, act, cell_ref(row, col), raw_str, before)
         return True
 
     def clear_indexes(self, indexes: list[QModelIndex]) -> bool:
@@ -317,6 +338,13 @@ class SpreadsheetModel(QAbstractTableModel):
         self._emit_cells_changed(coords)
         self._emit_recalculated(updated)
         self.sheetModified.emit()
+        self.commandLogged.emit(
+            "Édition",
+            "Effacer contenu",
+            self._format_coords_target(coords),
+            "",
+            "",
+        )
         return True
 
     def apply_style(self, coords: list[tuple[int, int]], **style_updates: Any) -> None:
@@ -328,6 +356,14 @@ class SpreadsheetModel(QAbstractTableModel):
         self._workbook.apply_style(coords, sheet_index=sheet_idx, **style_updates)
         self._emit_cells_changed(coords)
         self.sheetModified.emit()
+        summary = ", ".join(f"{k}={v}" for k, v in style_updates.items())
+        self.commandLogged.emit(
+            "Format",
+            "Mise en forme",
+            self._format_coords_target(coords),
+            summary,
+            "",
+        )
 
     def apply_number_format(
         self,
@@ -342,6 +378,13 @@ class SpreadsheetModel(QAbstractTableModel):
         self._workbook.apply_number_format(coords, number_format, sheet_index=sheet_idx)
         self._emit_cells_changed(coords)
         self.sheetModified.emit()
+        self.commandLogged.emit(
+            "Format",
+            "Format numérique",
+            self._format_coords_target(coords),
+            number_format or "Standard",
+            "",
+        )
 
     def apply_border_preset(
         self,
@@ -360,6 +403,13 @@ class SpreadsheetModel(QAbstractTableModel):
         )
         self._emit_cells_changed(coords)
         self.sheetModified.emit()
+        self.commandLogged.emit(
+            "Format",
+            "Bordures",
+            self._format_coords_target(coords),
+            preset,
+            "",
+        )
 
     def clear_formatting(self, coords: list[tuple[int, int]]) -> None:
         """Efface uniquement la mise en forme des coordonnées données."""
@@ -377,6 +427,13 @@ class SpreadsheetModel(QAbstractTableModel):
         if self._workbook.clear_formatting(coords, sheet_index=sheet_idx):
             self._emit_cells_changed(coords)
             self.sheetModified.emit()
+            self.commandLogged.emit(
+                "Format",
+                "Effacer mise en forme",
+                self._format_coords_target(coords),
+                "",
+                "",
+            )
 
     def insert_row(self, row_idx: int) -> None:
         """Insère une ligne, décale les formules et recalcule le classeur."""
@@ -387,6 +444,7 @@ class SpreadsheetModel(QAbstractTableModel):
         updated = self._workbook.recalculate_all()
         self._emit_recalculated(updated)
         self.sheetModified.emit()
+        self.commandLogged.emit("Structure", "Insérer ligne", f"Ligne {row_idx + 1}", "", "")
 
     def delete_row(self, row_idx: int) -> bool:
         """Supprime une ligne si le tableau conserve au moins une ligne."""
@@ -399,6 +457,7 @@ class SpreadsheetModel(QAbstractTableModel):
         updated = self._workbook.recalculate_all()
         self._emit_recalculated(updated)
         self.sheetModified.emit()
+        self.commandLogged.emit("Structure", "Supprimer ligne", f"Ligne {row_idx + 1}", "", "")
         return True
 
     def insert_col(self, col_idx: int) -> None:
@@ -410,6 +469,13 @@ class SpreadsheetModel(QAbstractTableModel):
         updated = self._workbook.recalculate_all()
         self._emit_recalculated(updated)
         self.sheetModified.emit()
+        self.commandLogged.emit(
+            "Structure",
+            "Insérer colonne",
+            f"Colonne {col_index_to_letter(col_idx)}",
+            "",
+            "",
+        )
 
     def delete_col(self, col_idx: int) -> bool:
         """Supprime une colonne si le tableau conserve au moins une colonne."""
@@ -422,4 +488,11 @@ class SpreadsheetModel(QAbstractTableModel):
         updated = self._workbook.recalculate_all()
         self._emit_recalculated(updated)
         self.sheetModified.emit()
+        self.commandLogged.emit(
+            "Structure",
+            "Supprimer colonne",
+            f"Colonne {col_index_to_letter(col_idx)}",
+            "",
+            "",
+        )
         return True

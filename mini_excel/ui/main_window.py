@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,7 @@ from mini_excel.core.data_tools import (
     remove_duplicate_rows,
     sort_worksheet_rows,
 )
+from mini_excel.core.command_log import CommandHistoryStore
 from mini_excel.core.formula_parser import extract_formula_references
 from mini_excel.core.history import HistoryManager
 from mini_excel.core.style import CellStyle
@@ -70,6 +72,7 @@ from mini_excel.fileio.xlsx_helpers import XlsxFormatError
 from mini_excel.ui.chart_panel import ChartPanel
 from mini_excel.ui.dialogs import (
     ChartDialog,
+    CommandHistoryDialog,
     ConditionalFormatDialog,
     CsvOptionsDialog,
     FilterDialog,
@@ -102,6 +105,11 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.workbook = Workbook()
         self.history = HistoryManager(max_steps=50)
+        self.command_store = CommandHistoryStore()
+        self._keep_command_history_pref: bool | None = (
+            self.command_store.get_keep_history_preference()
+        )
+        self._pending_commands: list[dict[str, str]] = []
         self._clipboard_buffer: ClipboardBuffer | None = None
         self.autosave = AutosaveManager()
         self._autosave_dirty = False
@@ -136,9 +144,10 @@ class MainWindow(QMainWindow):
 
         if initial_file is not None:
             self.open_file_path(initial_file)
+            QTimer.singleShot(0, lambda: self._run_startup_prompts(check_recovery=False))
         else:
             self._sync_after_workbook_change()
-            QTimer.singleShot(0, self._check_crash_recovery)
+            QTimer.singleShot(0, lambda: self._run_startup_prompts(check_recovery=True))
 
     def _setup_ui(self) -> None:
         self.resize(1280, 800)
@@ -322,6 +331,21 @@ class MainWindow(QMainWindow):
         self.action_find.setShortcut(QKeySequence.StandardKey.Find)
         self.action_find.triggered.connect(self._open_find_dialog)
         edit_menu.addAction(self.action_find)
+
+        edit_menu.addSeparator()
+        self.action_command_history = QAction("Historique des commandes...", self)
+        self.action_command_history.setShortcut(QKeySequence("Ctrl+H"))
+        self.action_command_history.triggered.connect(self._open_command_history_dialog)
+        edit_menu.addAction(self.action_command_history)
+
+        self.action_keep_command_history = QAction(
+            "Conserver l'historique des commandes", self, checkable=True
+        )
+        self.action_keep_command_history.setChecked(
+            self._keep_command_history_pref is not False
+        )
+        self.action_keep_command_history.triggered.connect(self._set_keep_command_history)
+        edit_menu.addAction(self.action_keep_command_history)
 
         # Menu Affichage
         view_menu = menubar.addMenu("&Affichage")
@@ -622,6 +646,7 @@ class MainWindow(QMainWindow):
     def _connect_signals(self) -> None:
         self.model.sheetModified.connect(self._on_workbook_modified)
         self.model.historyChanged.connect(self._update_undo_redo_actions)
+        self.model.commandLogged.connect(self._log_command)
         self.view.geometryModified.connect(self._on_workbook_modified)
         self.view.activeCellChanged.connect(self._on_active_cell_changed)
         self.view.copyRequested.connect(self._copy_selection)
@@ -1175,7 +1200,9 @@ class MainWindow(QMainWindow):
         self.workbook.add_sheet()
         self._autosave_dirty = True
         self._sync_after_workbook_change()
-        self.statusBar().showMessage(f"Feuille '{self.workbook.active_sheet.name}' ajoutée.", 3000)
+        new_name = self.workbook.active_sheet.name
+        self._log_command("Feuilles", "Ajouter une feuille", new_name, new_name)
+        self.statusBar().showMessage(f"Feuille '{new_name}' ajoutée.", 3000)
 
     def _rename_sheet(self, index: int) -> None:
         if not 0 <= index < len(self.workbook.sheets):
@@ -1198,14 +1225,23 @@ class MainWindow(QMainWindow):
             return
         self._autosave_dirty = True
         self._sync_after_workbook_change()
+        self._log_command(
+            "Feuilles",
+            "Renommer la feuille",
+            self.workbook.sheets[index].name,
+            self.workbook.sheets[index].name,
+            current_name,
+        )
 
     def _duplicate_sheet(self, index: int) -> None:
         if not 0 <= index < len(self.workbook.sheets):
             return
+        src_name = self.workbook.sheets[index].name
         self.history.record(self.workbook, "Dupliquer la feuille")
         copied = self.workbook.duplicate_sheet(index)
         self._autosave_dirty = True
         self._sync_after_workbook_change()
+        self._log_command("Feuilles", "Dupliquer la feuille", copied.name, copied.name, src_name)
         self.statusBar().showMessage(f"Feuille '{copied.name}' créée.", 3000)
 
     def _delete_sheet(self, index: int) -> None:
@@ -1230,6 +1266,7 @@ class MainWindow(QMainWindow):
         self.workbook.remove_sheet(index)
         self._autosave_dirty = True
         self._sync_after_workbook_change()
+        self._log_command("Feuilles", "Supprimer la feuille", sheet_name, "", sheet_name)
         self.statusBar().showMessage(f"Feuille '{sheet_name}' supprimée.", 3000)
 
     def _move_sheet(self, from_index: int, to_index: int) -> None:
@@ -1238,6 +1275,12 @@ class MainWindow(QMainWindow):
         self._autosave_dirty = True
         self._update_undo_redo_actions()
         self._update_window_title()
+        self._log_command(
+            "Feuilles",
+            "Déplacer la feuille",
+            self.workbook.active_sheet.name,
+            f"position {from_index + 1} -> {to_index + 1}",
+        )
 
     def _insert_row_at_cursor(self) -> None:
         idx = self.view.currentIndex()
@@ -1290,6 +1333,7 @@ class MainWindow(QMainWindow):
             return
         self._autosave_dirty = True
         self._sync_after_workbook_change()
+        self._log_command("Historique", "Annuler", "", desc)
         self.statusBar().showMessage(f"Annulé : {desc}", 3000)
 
     def redo(self) -> None:
@@ -1299,6 +1343,7 @@ class MainWindow(QMainWindow):
             return
         self._autosave_dirty = True
         self._sync_after_workbook_change()
+        self._log_command("Historique", "Rétablir", "", desc)
         self.statusBar().showMessage(f"Rétabli : {desc}", 3000)
 
     def _copy_selection(self) -> None:
@@ -1306,6 +1351,8 @@ class MainWindow(QMainWindow):
         buf = copy_range(self.workbook, r1, c1, r2, c2)
         self._clipboard_buffer = buf
         QApplication.clipboard().setText(buf.tsv_text)
+        rng_txt = cell_ref(r1, c1) if (r1 == r2 and c1 == c2) else f"{cell_ref(r1, c1)}:{cell_ref(r2, c2)}"
+        self._log_command("Édition", "Copier", rng_txt)
         self.statusBar().showMessage(
             f"Copié : {cell_ref(r1, c1)}:{cell_ref(r2, c2)}", 2500
         )
@@ -1315,6 +1362,8 @@ class MainWindow(QMainWindow):
         buf = cut_range(self.workbook, r1, c1, r2, c2)
         self._clipboard_buffer = buf
         QApplication.clipboard().setText(buf.tsv_text)
+        rng_txt = cell_ref(r1, c1) if (r1 == r2 and c1 == c2) else f"{cell_ref(r1, c1)}:{cell_ref(r2, c2)}"
+        self._log_command("Édition", "Couper", rng_txt)
         self.statusBar().showMessage(
             f"Coupé : {cell_ref(r1, c1)}:{cell_ref(r2, c2)}", 2500
         )
@@ -1344,6 +1393,12 @@ class MainWindow(QMainWindow):
             self._update_window_title()
             r, c = self.workbook.active_sheet.active_cell
             self._on_active_cell_changed(r, c)
+            self._log_command(
+                "Édition",
+                "Coller",
+                cell_ref(r1, c1),
+                f"{len(touched)} cellule(s)",
+            )
             self.statusBar().showMessage(
                 f"Collé à partir de {cell_ref(r1, c1)}.", 2500
             )
@@ -1365,6 +1420,8 @@ class MainWindow(QMainWindow):
         self._update_undo_redo_actions()
         self._update_window_title()
         self.view.setCurrentIndex(self.model.index(dst_r1, dst_c1))
+        src_lbl = f"{cell_ref(src_r1, src_c1)}:{cell_ref(src_r2, src_c2)}"
+        self._log_command("Édition", "Déplacer la plage", cell_ref(dst_r1, dst_c1), f"depuis {src_lbl}")
         self.statusBar().showMessage(
             f"Plage déplacée vers {cell_ref(dst_r1, dst_c1)}.", 3000
         )
@@ -1420,8 +1477,16 @@ class MainWindow(QMainWindow):
         self._update_window_title()
         r, c = self.workbook.active_sheet.active_cell
         self._on_active_cell_changed(r, c)
+        target_lbl = f"{cell_ref(dst_r1, dst_c1)}:{cell_ref(dst_r2, dst_c2)}"
+        src_lbl = f"{cell_ref(src_r1, src_c1)}:{cell_ref(src_r2, src_c2)}"
+        self._log_command(
+            "Édition",
+            "Recopier la série" if copy_only else "Incrémenter (+1 / série)",
+            target_lbl,
+            f"depuis {src_lbl}",
+        )
         self.statusBar().showMessage(
-            f"Série étendue : {cell_ref(dst_r1, dst_c1)}:{cell_ref(dst_r2, dst_c2)}.",
+            f"Série étendue : {target_lbl}.",
             3500,
         )
 
@@ -1450,8 +1515,10 @@ class MainWindow(QMainWindow):
             self.view.sync_merged_cells(self.workbook.active_sheet)
             self._update_undo_redo_actions()
             self._update_window_title()
+            rng_lbl = f"{cell_ref(r1, c1)}:{cell_ref(r2, c2)}"
+            self._log_command("Format", "Fusionner les cellules", rng_lbl)
             self.statusBar().showMessage(
-                f"Cellules fusionnées : {cell_ref(r1, c1)}:{cell_ref(r2, c2)}.", 3000
+                f"Cellules fusionnées : {rng_lbl}.", 3000
             )
 
     def _unmerge_selected_cells(self) -> None:
@@ -1467,6 +1534,7 @@ class MainWindow(QMainWindow):
         self.view.sync_merged_cells(sheet)
         self._update_undo_redo_actions()
         self._update_window_title()
+        self._log_command("Format", "Scinder les cellules", f"{cell_ref(r1, c1)}:{cell_ref(r2, c2)}")
         self.statusBar().showMessage(f"{removed} fusion(s) scindée(s).", 3000)
 
     def _run_autosave(self) -> None:
@@ -1553,6 +1621,12 @@ class MainWindow(QMainWindow):
         self.chart_panel.refresh()
         self._update_undo_redo_actions()
         self._update_window_title()
+        self._log_command(
+            "Données",
+            "Trier",
+            f"Colonne {col_index_to_letter(key_col)}",
+            "Croissant" if ascending else "Décroissant",
+        )
         self.statusBar().showMessage(f"Tri terminé ({moved} ligne(s) déplacée(s)).", 4000)
 
     def _quick_sort(self, *, ascending: bool) -> None:
@@ -1576,6 +1650,12 @@ class MainWindow(QMainWindow):
         self._update_undo_redo_actions()
         self._update_window_title()
         sens = "croissant" if ascending else "décroissant"
+        self._log_command(
+            "Données",
+            f"Tri rapide {sens}",
+            f"Colonne {col_index_to_letter(key_col)}",
+            f"{moved} ligne(s)",
+        )
         self.statusBar().showMessage(
             f"Tri {sens} sur {col_index_to_letter(key_col)} ({moved} ligne(s) déplacée(s)).",
             4000,
@@ -1612,6 +1692,12 @@ class MainWindow(QMainWindow):
         self.workbook.modified = True
         self.view.sync_hidden_rows(sheet)
         self._update_window_title()
+        self._log_command(
+            "Données",
+            "Filtrer la colonne",
+            f"Colonne {col_index_to_letter(col)}",
+            contains or f"{len(hidden)} ligne(s) masquée(s)",
+        )
         self.statusBar().showMessage(
             f"Filtre appliqué sur {col_index_to_letter(col)} ({len(hidden)} ligne(s) masquée(s)).",
             4000,
@@ -1625,6 +1711,7 @@ class MainWindow(QMainWindow):
         self.workbook.modified = True
         self.view.sync_hidden_rows(sheet)
         self._update_window_title()
+        self._log_command("Données", "Effacer tous les filtres", sheet.name)
         self.statusBar().showMessage("Tous les filtres ont été effacés.", 3000)
 
     def _open_find_dialog(self) -> None:
@@ -1710,6 +1797,8 @@ class MainWindow(QMainWindow):
             self.chart_panel.refresh()
             self._update_undo_redo_actions()
             self._update_window_title()
+            cols_txt = ", ".join(col_index_to_letter(c) for c in key_cols)
+            self._log_command("Données", "Supprimer les doublons", cols_txt, f"{removed} ligne(s)")
         else:
             self.history.undo(self.workbook)
         QMessageBox.information(
@@ -1741,6 +1830,7 @@ class MainWindow(QMainWindow):
         self.action_toggle_charts.setChecked(True)
         self._update_undo_redo_actions()
         self._update_window_title()
+        self._log_command("Graphiques", "Ajouter un graphique", spec.title, spec.chart_type)
         self.statusBar().showMessage(f"Graphique '{spec.title}' ajouté.", 4000)
 
     def _edit_chart_dialog(self, index: int) -> None:
@@ -1751,13 +1841,15 @@ class MainWindow(QMainWindow):
         if dlg.exec() != dlg.DialogCode.Accepted:
             return
         self.history.record(self.workbook, "Modifier le graphique")
-        sheet.charts[index] = dlg.chart_spec()
+        spec = dlg.chart_spec()
+        sheet.charts[index] = spec
         self.workbook.modified = True
         self._autosave_dirty = True
         self.chart_panel.set_worksheet(sheet)
         self.chart_panel.chart_selector.setCurrentIndex(index)
         self._update_undo_redo_actions()
         self._update_window_title()
+        self._log_command("Graphiques", "Modifier le graphique", spec.title, spec.chart_type)
 
     def _delete_chart(self, index: int) -> None:
         sheet = self.workbook.active_sheet
@@ -1780,6 +1872,7 @@ class MainWindow(QMainWindow):
         self.chart_panel.set_worksheet(sheet)
         self._update_undo_redo_actions()
         self._update_window_title()
+        self._log_command("Graphiques", "Supprimer le graphique", title)
 
     def _open_conditional_format_dialog(self) -> None:
         sheet = self.workbook.active_sheet
@@ -1794,6 +1887,12 @@ class MainWindow(QMainWindow):
         self.model.refresh_all()
         self._update_undo_redo_actions()
         self._update_window_title()
+        self._log_command(
+            "Format",
+            "Mise en forme conditionnelle",
+            f"{cell_ref(bbox[0], bbox[1])}:{cell_ref(bbox[2], bbox[3])}",
+            f"{len(sheet.conditional_formats)} règle(s)",
+        )
         self.statusBar().showMessage("Règles de mise en forme conditionnelle mises à jour.", 4000)
 
     def _open_function_browser(self, initial_query: str = "") -> None:
@@ -1838,6 +1937,125 @@ class MainWindow(QMainWindow):
                 6000,
             )
 
+    # ------------------------------------------------------------------
+    # Historique persistant des commandes tapées (Ctrl+H)
+    # ------------------------------------------------------------------
+
+    def _run_startup_prompts(self, *, check_recovery: bool) -> None:
+        if check_recovery:
+            self._check_crash_recovery()
+        self._maybe_prompt_command_history()
+
+    def _maybe_prompt_command_history(self) -> None:
+        if self._keep_command_history_pref is not None:
+            return
+        msg = QMessageBox(self)
+        msg.setIcon(QMessageBox.Icon.Question)
+        msg.setWindowTitle("Historique des commandes")
+        msg.setText(
+            "Souhaitez-vous conserver l'historique de toutes les commandes et "
+            "formules tapées dans Mini-Excel ?\n\n"
+            "Vous pourrez les consulter, rechercher, exporter et réappliquer "
+            "à tout moment via Édition → Historique des commandes (Ctrl+H)."
+        )
+        btn_yes = msg.addButton("Oui, conserver", QMessageBox.ButtonRole.YesRole)
+        msg.addButton("Non, merci", QMessageBox.ButtonRole.NoRole)
+        msg.setDefaultButton(btn_yes)
+        msg.exec()
+        self._set_keep_command_history(msg.clickedButton() is btn_yes)
+
+    def _set_keep_command_history(self, enabled: bool) -> None:
+        self._keep_command_history_pref = enabled
+        self.command_store.set_keep_history_preference(enabled)
+        if self.action_keep_command_history.isChecked() != enabled:
+            self.action_keep_command_history.blockSignals(True)
+            self.action_keep_command_history.setChecked(enabled)
+            self.action_keep_command_history.blockSignals(False)
+        if enabled and self._pending_commands:
+            for item in self._pending_commands:
+                self.command_store.append(**item)
+        self._pending_commands.clear()
+        self.statusBar().showMessage(
+            "Conservation de l'historique des commandes activée."
+            if enabled
+            else "Conservation de l'historique des commandes désactivée.",
+            4000,
+        )
+
+    def _log_command(
+        self,
+        category: str,
+        action: str,
+        target: str = "",
+        command_text: str = "",
+        previous_text: str = "",
+    ) -> None:
+        if self._keep_command_history_pref is False:
+            return
+        wb_name = self.workbook.file_path.name if self.workbook.file_path else "Sans titre"
+        sheet_name = self.workbook.active_sheet.name
+        if self._keep_command_history_pref is True:
+            self.command_store.append(
+                workbook_name=wb_name,
+                sheet_name=sheet_name,
+                category=category,
+                action=action,
+                target=target,
+                command_text=command_text,
+                previous_text=previous_text,
+            )
+            return
+        # Préférence pas encore décidée : tampon temporaire en mémoire pour la session
+        self._pending_commands.append(
+            {
+                "workbook_name": wb_name,
+                "sheet_name": sheet_name,
+                "category": category,
+                "action": action,
+                "target": target,
+                "command_text": command_text,
+                "previous_text": previous_text,
+                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            }
+        )
+
+    def _open_command_history_dialog(self) -> None:
+        wb_name = self.workbook.file_path.name if self.workbook.file_path else "Sans titre"
+        idx = self.view.currentIndex()
+        if idx.isValid():
+            r, c = idx.row(), idx.column()
+        else:
+            r, c = self.workbook.active_sheet.active_cell
+            idx = self.model.index(r, c)
+        target_ref = cell_ref(r, c)
+
+        dlg = CommandHistoryDialog(
+            store=self.command_store,
+            current_workbook_name=wb_name,
+            target_cell_ref=target_ref,
+            parent=self,
+        )
+        dlg.keepPreferenceChanged.connect(self._set_keep_command_history)
+        if dlg.exec() != dlg.DialogCode.Accepted:
+            return
+        chosen = dlg.chosen_action()
+        if chosen is None:
+            return
+        mode, payload = chosen
+        if mode == "apply":
+            self.view.setCurrentIndex(idx)
+            self.model.setData(idx, payload, Qt.ItemDataRole.EditRole)
+            self._on_active_cell_changed(r, c)
+            self._highlight_formula_references(payload)
+            self.chart_panel.refresh()
+            self.view.scrollTo(idx)
+            self.view.setFocus()
+            self.statusBar().showMessage(
+                f"Commande réappliquée dans {target_ref} : {payload}", 5000
+            )
+        elif mode == "formula_bar":
+            self.formula_bar.insert_example(payload)
+
     def _show_step_status(self) -> None:
         QMessageBox.information(
             self,
@@ -1849,8 +2067,8 @@ class MainWindow(QMainWindow):
             "• Import / Export .xlsx, .csv, export .pdf, aperçu et impression\n"
             "• Tri cohérent par ligne, filtres sur colonnes, recherche (Ctrl+F), doublons\n"
             "• Graphiques Matplotlib (colonnes, barres, courbes, secteurs) intégrés\n"
-            "• Annuler/Rétablir (Ctrl+Z/Y), Copier/Couper/Coller de plages, Alt+glisser\n"
-            "• Sauvegarde automatique et récupération après incident",
+            "• Annuler/Rétablir (Ctrl+Z/Y), Copier/Couper/Coller, poignée d'incrémentation\n"
+            "• Historique persistant des commandes (Ctrl+H) et sauvegarde automatique",
         )
 
     def _show_about(self) -> None:

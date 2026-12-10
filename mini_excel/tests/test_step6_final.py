@@ -21,6 +21,7 @@ from mini_excel.core.clipboard import (
     paste_tsv_text,
     preview_autofill_last_value,
 )
+from mini_excel.core.command_log import CommandHistoryStore, default_history_db_path
 from mini_excel.core.formula_parser import shift_formula_by_offset
 from mini_excel.core.history import HistoryManager
 from mini_excel.core.workbook import Workbook
@@ -245,6 +246,85 @@ class TestAutofillSeries(unittest.TestCase):
         autofill_range(wb, 0, 5, 0, 5, 0, 5, 1, 5)
         self.assertEqual(wb.active_sheet.get_edit_text(1, 5), "=E2*2")
         self.assertEqual(wb.active_sheet.get_cell(1, 5).value, 40)
+
+
+class TestCommandHistoryStore(unittest.TestCase):
+    def test_preference_persistence_and_query_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "history" / "command_history.sqlite3"
+            store = CommandHistoryStore(db_path=db_path)
+
+            self.assertIsNone(store.get_keep_history_preference())
+            store.set_keep_history_preference(True)
+            self.assertTrue(store.get_keep_history_preference())
+
+            store.append(
+                workbook_name="budget.mxl",
+                sheet_name="Feuil1",
+                category="Saisie",
+                action="Saisie cellule",
+                target="B2",
+                command_text="120",
+                previous_text="",
+            )
+            store.append(
+                workbook_name="budget.mxl",
+                sheet_name="Feuil1",
+                category="Formule",
+                action="Formule saisie",
+                target="C2",
+                command_text="=SOMME(B2:B10)",
+                previous_text="",
+            )
+            store.append(
+                workbook_name="autre.mxl",
+                sheet_name="Données",
+                category="Données",
+                action="Trier",
+                target="Colonne A",
+                command_text="Croissant",
+            )
+
+            # Nouvelle instance sur le même fichier SQLite : persistance complète
+            reopened = CommandHistoryStore(db_path=db_path)
+            self.assertTrue(reopened.get_keep_history_preference())
+            self.assertEqual(reopened.count(), 3)
+            self.assertEqual(reopened.list_categories(), ["Données", "Formule", "Saisie"])
+
+            all_entries = reopened.query()
+            self.assertEqual(
+                [e.action for e in all_entries],
+                ["Trier", "Formule saisie", "Saisie cellule"],
+            )
+
+            formula_hits = reopened.query(search="SOMME", category="Formule")
+            self.assertEqual(len(formula_hits), 1)
+            self.assertEqual(formula_hits[0].command_text, "=SOMME(B2:B10)")
+            self.assertEqual(formula_hits[0].target, "C2")
+
+            wb_hits = reopened.query(workbook_name="budget.mxl")
+            self.assertEqual(len(wb_hits), 2)
+
+            reopened.set_keep_history_preference(False)
+            self.assertFalse(CommandHistoryStore(db_path=db_path).get_keep_history_preference())
+
+            deleted = reopened.clear_all()
+            self.assertEqual(deleted, 3)
+            self.assertEqual(reopened.count(), 0)
+
+    def test_default_history_db_path_uses_xdg_data_home(self) -> None:
+        old_xdg = os.environ.get("XDG_DATA_HOME")
+        try:
+            os.environ["XDG_DATA_HOME"] = "/tmp/mini_excel_xdg_test"
+            self.assertEqual(
+                default_history_db_path(),
+                Path("/tmp/mini_excel_xdg_test/Mini-Excel/command_history.sqlite3"),
+            )
+        finally:
+            if old_xdg is None:
+                os.environ.pop("XDG_DATA_HOME", None)
+            else:
+                os.environ["XDG_DATA_HOME"] = old_xdg
 
 
 if __name__ == "__main__":

@@ -13,6 +13,11 @@ from .clipboard import (
     paste_tsv_text,
     preview_autofill_last_value,
 )
+from .command_log import (
+    CommandHistoryEntry,
+    CommandHistoryStore,
+    default_history_db_path,
+)
 from .conditional_format import (
     VALID_CF_OPERATORS,
     ConditionalRule,
@@ -52,6 +57,8 @@ __all__ = [
     "CellDataType",
     "CellStyle",
     "ClipboardBuffer",
+    "CommandHistoryEntry",
+    "CommandHistoryStore",
     "ConditionalRule",
     "FormulaEngine",
     "FormulaError",
@@ -72,6 +79,7 @@ __all__ = [
     "col_index_to_letter",
     "copy_range",
     "cut_range",
+    "default_history_db_path",
     "distinct_column_values",
     "evaluate_conditional_overrides",
     "extract_formula_references",
