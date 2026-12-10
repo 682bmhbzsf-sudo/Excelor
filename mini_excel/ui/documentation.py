@@ -87,6 +87,7 @@ dans cette documentation. Appuyez sur <kbd>F1</kbd> à tout moment pour la rouvr
 <table>
   <tr><th>Zone</th><th>Rôle</th></tr>
   <tr><td><b>Barre de menus</b></td><td>Fichier, Édition, Affichage, Insertion, Format, Données, Macros, Aide.</td></tr>
+  <tr><td><b>Menu hamburger ☰</b></td><td>Bouton à l'extrémité gauche de la barre d'outils : regroupe <b>toutes les fonctionnalités par catégorie</b> dans un seul menu déroulant (Fichier, Édition, Affichage, Insertion, Format, Données, Macros, Aide).</td></tr>
   <tr><td><b>Barre d'outils</b></td><td>Actions fréquentes : nouveau, ouvrir, enregistrer, annuler/rétablir, couper/copier/coller, gras/italique/souligné, couleurs, bordures, alignements, formats € et %, insertion de lignes/colonnes, ajout de feuille. Masquable via Affichage → Barre d'outils.</td></tr>
   <tr><td><b>Barre de formule</b></td><td>Affiche l'adresse de la cellule active, son contenu brut (formule incluse) et une aide syntaxique en direct. Le bouton <kbd>fx</kbd> ouvre le catalogue des fonctions. Masquable via Affichage → Barre de formule.</td></tr>
   <tr><td><b>Grille</b></td><td>Zone de saisie principale, avec en-têtes de lignes et de colonnes, poignée d'incrémentation et menu contextuel (clic droit).</td></tr>

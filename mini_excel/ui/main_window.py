@@ -620,6 +620,8 @@ class MainWindow(QMainWindow):
         self.main_toolbar.setMovable(False)
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.main_toolbar)
 
+        self._create_hamburger_button()
+
         self.main_toolbar.addAction(self.action_new)
         self.main_toolbar.addAction(self.action_open)
         self.main_toolbar.addAction(self.action_save)
@@ -686,6 +688,27 @@ class MainWindow(QMainWindow):
             action_toggle_toolbar = self.main_toolbar.toggleViewAction()
             action_toggle_toolbar.setText("Barre d'outils")
             view_menu.insertAction(self.action_toggle_formula_bar, action_toggle_toolbar)
+
+    def _create_hamburger_button(self) -> None:
+        """Ajoute le bouton ☰ regroupant toutes les fonctionnalités par catégorie."""
+        self.hamburger_button = QToolButton(self)
+        self.hamburger_button.setText("☰")
+        self.hamburger_button.setToolTip("Toutes les fonctionnalités, par catégorie")
+        self.hamburger_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.hamburger_button.setStyleSheet(
+            "QToolButton { font-size: 15px; font-weight: 700; padding: 3px 10px; }"
+            "QToolButton::menu-indicator { image: none; }"
+        )
+
+        hamburger_menu = QMenu("Toutes les fonctionnalités", self.hamburger_button)
+        for menu_action in self.menuBar().actions():
+            submenu = menu_action.menu()
+            if submenu is not None:
+                hamburger_menu.addMenu(submenu)
+        self.hamburger_button.setMenu(hamburger_menu)
+
+        self.main_toolbar.addWidget(self.hamburger_button)
+        self.main_toolbar.addSeparator()
 
     def _connect_signals(self) -> None:
         self.model.sheetModified.connect(self._on_workbook_modified)
