@@ -5,6 +5,40 @@ Tous les changements notables de **Mini-Excel** sont documentés dans ce fichier
 Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 et ce projet adhère au [Versionnage Sémantique](https://semver.org/lang/fr/).
 
+## [1.1.0] — 2026-12-10
+
+Version « accessibilité & confort » : onboarding, icônes, documentation et
+paramètres intégrés.
+
+### 🧭 Onboarding & accessibilité
+- Écran de **premier lancement** avec mentions légales : l'utilisateur est
+  informé qu'il reste **seul responsable des données** saisies dans
+  l'application ; l'acceptation est persistée (`~/.local/share/Mini-Excel/onboarding.json`).
+- Bouton **« Installer l'application »** (onboarding + menu Aide) : ajoute le
+  lanceur au bureau et au menu des applications via `packaging/install_debian.sh`.
+- **Infobulles en français** sur chaque champ de saisie et contrôle de tous
+  les écrans : dialogues Format, CSV, PDF, Tri, Filtre, Recherche, Doublons,
+  Graphique, MFC, Catalogue de fonctions, Historique des commandes, Macros,
+  barre de formule, onglets, panneau des graphiques et barre d'outils.
+
+### 🖥️ Interface
+- **Menu hamburger ☰** dans la barre d'outils : toutes les fonctionnalités
+  regroupées par catégorie (réutilise les menus existants, synchronisé automatiquement).
+- **Icônes** sur chaque menu, sous-menu et action (icônes du thème système,
+  avec glyphe coloré dessiné en secours) ; barre d'outils passée en boutons
+  icônes seuls, façon LibreOffice.
+- **Documentation complète intégrée** (Aide → Documentation complète, F1) :
+  14 sections, sommaire latéral et recherche.
+- **Paramètres système** (Aide → Paramètres système…) : version, date de la
+  version courante, date de sortie, date de la dernière vérification (avec
+  contrôle des dépendances contre `requirements.txt`) et liste des
+  bibliothèques open source avec leurs licences.
+
+### 📚 Documentation projet
+- README enrichi : logo, badges, captures d'écran générées
+  (`docs/screenshots/`), section installation débutants.
+- CONTEXT et CHANGELOG mis à jour ; version affichée 1.1.0.
+
 ## [1.0.0] — 2026-12-10
 
 Version initiale finalisée : tableur de bureau autonome pour Linux Debian 13.
@@ -45,4 +79,5 @@ Version initiale finalisée : tableur de bureau autonome pour Linux Debian 13.
 - Intégration bureau Debian 13 : lanceur Freedesktop `.desktop`, icône SVG, script d'installation `install_debian.sh`.
 - Suite de tests automatisés : 6 modules, 53 tests (`python3 -m unittest discover -s mini_excel/tests`).
 
+[1.1.0]: https://github.com/682bmhbzsf-sudo/Excelor/releases/tag/v1.1.0
 [1.0.0]: https://github.com/682bmhbzsf-sudo/Excelor/releases/tag/v1.0.0

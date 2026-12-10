@@ -29,8 +29,8 @@ from PySide6.QtWidgets import (
 )
 
 APP_NAME = "Mini-Excel"
-APP_VERSION = "1.0.0"
-APP_RELEASE_DATE = "2026-12-10"  # CHANGELOG.md — [1.0.0]
+APP_VERSION = "1.1.0"
+APP_RELEASE_DATE = "2026-12-10"  # CHANGELOG.md — [1.1.0]
 
 _SETTINGS_DIR = Path.home() / ".local" / "share" / "Mini-Excel"
 _SETTINGS_PATH = _SETTINGS_DIR / "system_settings.json"
@@ -229,7 +229,7 @@ class SystemSettingsDialog(QDialog):
         rows = [
             ("Version de l'application", APP_VERSION),
             ("Date de la version courante (installation)", self.store.build_date),
-            ("Date de sortie officielle", f"{APP_RELEASE_DATE}  (v1.0.0, voir CHANGELOG)"),
+            ("Date de sortie officielle", f"{APP_RELEASE_DATE}  (v{APP_VERSION}, voir CHANGELOG)"),
             ("Date de la dernière vérification", self.store.last_check),
         ]
         for row, (label, value) in enumerate(rows):

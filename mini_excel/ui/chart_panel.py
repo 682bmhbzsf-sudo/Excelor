@@ -54,16 +54,31 @@ class ChartPanel(QWidget):
         header = QHBoxLayout()
         header.addWidget(QLabel("Graphiques de la feuille :"))
         self.chart_selector = QComboBox()
+        self.chart_selector.setToolTip(
+            "Choisissez le graphique de la feuille à afficher dans le panneau."
+        )
         self.chart_selector.currentIndexChanged.connect(self._on_chart_changed)
         header.addWidget(self.chart_selector, stretch=1)
 
         self.btn_add = QPushButton("+ Nouveau")
+        self.btn_add.setToolTip(
+            "Crée un nouveau graphique à partir des données sélectionnées dans la feuille."
+        )
         self.btn_add.clicked.connect(self.addChartRequested.emit)
         self.btn_edit = QPushButton("Modifier")
+        self.btn_edit.setToolTip(
+            "Modifie les données et les réglages du graphique affiché."
+        )
         self.btn_edit.clicked.connect(self._on_edit)
         self.btn_delete = QPushButton("Supprimer")
+        self.btn_delete.setToolTip(
+            "Supprime définitivement le graphique affiché de la feuille."
+        )
         self.btn_delete.clicked.connect(self._on_delete)
         self.btn_export_png = QPushButton("Exporter PNG")
+        self.btn_export_png.setToolTip(
+            "Enregistre le graphique affiché dans un fichier image PNG."
+        )
         self.btn_export_png.clicked.connect(self._on_export_png)
 
         header.addWidget(self.btn_add)

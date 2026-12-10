@@ -166,6 +166,9 @@ class FormulaBar(QWidget):
         self.fx_button.clicked.connect(self._on_fx_clicked)
 
         self.formula_input = _FormulaLineEdit(self)
+        self.formula_input.setToolTip(
+            "Saisissez une valeur ou une formule commençant par = ; Entrée valide, Échap annule."
+        )
         self.formula_input.setPlaceholderText(
             "Saisissez une valeur ou une formule (=SOMME(B2:B10) — cliquez sur fx pour l'aide)"
         )
@@ -205,6 +208,9 @@ class FormulaBar(QWidget):
 
         # Popup d'autocomplétion des fonctions (sans voler le focus de saisie)
         self._completion_popup = QListWidget(self)
+        self._completion_popup.setToolTip(
+            "Cliquez sur une fonction pour l'insérer dans votre formule."
+        )
         self._completion_popup.setWindowFlags(
             Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint
         )

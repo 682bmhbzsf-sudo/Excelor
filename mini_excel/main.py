@@ -9,6 +9,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from mini_excel.ui.main_window import MainWindow
+from mini_excel.ui.onboarding import FirstLaunchDialog, OnboardingStore
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -23,6 +24,14 @@ def main(argv: list[str] | None = None) -> int:
     icon_path = Path(__file__).resolve().parent / "packaging" / "mini-excel.svg"
     if icon_path.exists():
         app.setWindowIcon(QIcon(str(icon_path)))
+
+    # Onboarding de premier lancement : mentions légales (l'utilisateur est
+    # responsable de ses données) + installation de l'application.
+    onboarding_store = OnboardingStore()
+    if not onboarding_store.accepted:
+        onboarding = FirstLaunchDialog(onboarding_store)
+        if onboarding.exec() != FirstLaunchDialog.DialogCode.Accepted:
+            return 0
 
     initial_file = Path(args[0]) if args else None
     window = MainWindow(initial_file=initial_file)

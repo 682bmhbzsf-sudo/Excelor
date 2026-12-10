@@ -29,11 +29,15 @@ class SheetTabBar(QWidget):
 
         self.add_button = QToolButton()
         self.add_button.setText("+")
-        self.add_button.setToolTip("Ajouter une feuille")
+        self.add_button.setToolTip("Ajoute une nouvelle feuille au classeur courant.")
         self.add_button.setFixedSize(26, 24)
         self.add_button.clicked.connect(self.addSheetRequested.emit)
 
         self.tab_bar = QTabBar()
+        self.tab_bar.setToolTip(
+            "Onglets des feuilles : cliquez pour changer de feuille, double-cliquez pour renommer, "
+            "glissez pour réordonner ; clic droit pour le menu."
+        )
         self.tab_bar.setExpanding(False)
         self.tab_bar.setMovable(True)
         self.tab_bar.setDrawBase(False)
@@ -54,6 +58,11 @@ class SheetTabBar(QWidget):
                 self.tab_bar.removeTab(0)
             for name in names:
                 self.tab_bar.addTab(name)
+                idx = self.tab_bar.count() - 1
+                self.tab_bar.setTabToolTip(
+                    idx,
+                    f"Feuille « {name} » : cliquez pour l'afficher, double-cliquez pour la renommer.",
+                )
             if 0 <= active_index < self.tab_bar.count():
                 self.tab_bar.setCurrentIndex(active_index)
         finally:

@@ -15,6 +15,8 @@
 - **Stockage clairsemé** : seules les cellules non vides sont stockées ; la grille est virtualisée via `QTableView` + `QAbstractTableModel`.
 - **Historique réversible** : toute action utilisateur destructrice (saisie, mise en forme, fusion, tri, suppression de doublons, graphique, feuille) passe par le système Annuler/Rétablir (50 niveaux).
 - **Langue** : interface, documentation et fonctions de formules en français, avec alias anglais pour les fonctions (`SOMME`/`SUM`, `SI`/`IF`…).
+- **Accessibilité débutants** : chaque champ de chaque écran porte une infobulle française explicative ; les icônes (thème système, glyphe dessiné en secours) accompagnent tous les menus ; le menu hamburger ☰ regroupe les fonctionnalités par catégorie.
+- **Onboarding & mentions légales** : au premier lancement, un écran de bienvenue (`ui/onboarding.py`) présente les mentions légales — l'utilisateur reste seul responsable des données qu'il saisit — et exige leur acceptation (persistée dans `~/.local/share/Mini-Excel/onboarding.json`) ; il propose aussi d'installer l'application (lanceur bureau via `packaging/install_debian.sh`).
 
 ## 🏗️ Architecture
 
@@ -47,11 +49,15 @@ mini_excel/
 │   ├── cell_delegate.py     Rendu des bordures
 │   ├── chart_panel.py       Panneau de graphiques
 │   ├── dialogs.py           Dialogues (Format, CSV, PDF, Tri, Filtre, MFC, Graphique)
+│   ├── macro_dialogs.py     Gestionnaire & éditeur de macros (Alt+F8)
 │   ├── formula_bar.py       Barre de formule
 │   ├── sheet_tabs.py        Onglets multi-feuilles
-│   └── main_window.py       Fenêtre principale, menus, autosave
+│   ├── documentation.py     Documentation intégrée (F1, sommaire + recherche)
+│   ├── system_settings.py   Paramètres système (version, dates, licences)
+│   ├── onboarding.py        Premier lancement, mentions légales, installation
+│   └── main_window.py       Fenêtre principale, menus, icônes, autosave
 ├── packaging/               Intégration Debian 13 (.desktop, icône, install_debian.sh)
-└── tests/                   6 modules, 53 tests unittest
+└── tests/                   7 modules, 71 tests (pytest)
 ```
 
 ### Flux de données

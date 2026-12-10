@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="../docs/logo.png" alt="Logo Mini-Excel" width="128"/>
+
 # 📊 Mini-Excel
 
 **Tableur de bureau autonome, rapide, modulaire et complet pour Linux Debian 13**
@@ -9,9 +11,40 @@
 ![OpenPyXL](https://img.shields.io/badge/Excel-OpenPyXL-217346?style=for-the-badge&logo=microsoftexcel&logoColor=white)
 ![Matplotlib](https://img.shields.io/badge/Graphiques-Matplotlib-11557C?style=for-the-badge)
 ![Debian](https://img.shields.io/badge/OS-Debian%2013-A81D33?style=for-the-badge&logo=debian&logoColor=white)
-![Version](https://img.shields.io/badge/Version-1.0%20%E2%80%94%20Finalis%C3%A9-16A34A?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-1.1.0-16A34A?style=for-the-badge)
+![Licence](https://img.shields.io/badge/Usage-Personnel%20%2F%20%C3%89ducation-64748B?style=for-the-badge)
 
 </div>
+
+---
+
+## 📸 Aperçu de l'application
+
+### Interface principale
+Grille virtualisée, barre d'outils iconée, barre de formule avec surlignage des références, onglets multi-feuilles et barre d'état.
+
+![Interface principale](../docs/screenshots/interface-principale.png)
+
+### Menu hamburger ☰
+Toutes les fonctionnalités regroupées par catégorie, avec icônes, dans un seul menu accessible depuis la barre d'outils.
+
+| | |
+| :---: | :---: |
+| ![Menu hamburger](../docs/screenshots/menu-hamburger.png) | ![Documentation intégrée](../docs/screenshots/documentation.png) |
+| **Menu hamburger ☰** | **Documentation intégrée (F1)** |
+
+### Paramètres système & licences
+Version, dates (version courante, sortie, dernière vérification) et bibliothèques open source avec leurs licences.
+
+| | |
+| :---: | :---: |
+| ![Paramètres système](../docs/screenshots/parametres-systeme.png) | ![Bibliothèques et licences](../docs/screenshots/licences.png) |
+| **Paramètres système** | **Bibliothèques et licences** |
+
+### Onboarding & mentions légales
+Écran de premier lancement avec les mentions légales (responsabilité des données) et le bouton **« Installer l'application »** — également disponible dans le menu **Aide**.
+
+![Onboarding](../docs/screenshots/onboarding.png)
 
 ---
 
@@ -20,6 +53,7 @@
 **Mini-Excel** est un tableur de bureau local inspiré d'Excel, conçu en Python 3 et PySide6 pour fonctionner quotidiennement sur **Linux Debian 13** sans connexion Internet obligatoire.
 
 ### 🎯 Points forts
+- 🧭 **Onboarding & accessibilité débutants** : écran de bienvenue avec **mentions légales** (l'utilisateur reste seul responsable de ses données), **infobulles en français sur chaque champ** de chaque écran, **menu hamburger ☰** regroupant toutes les fonctionnalités par catégorie, **documentation intégrée** (F1) et bouton **« Installer l'application »** (raccourci bureau + menu des applications).
 - ⚡ **Grille virtualisée & rapide** : `QTableView` + `QAbstractTableModel` + stockage clairsemé (*sparse*), fusion de cellules et menu contextuel.
 - ↩️ **Productivité quotidienne** : **Annuler / Rétablir** multi-niveaux (`Ctrl+Z` / `Ctrl+Y`), **Copier / Couper / Coller** de plages avec décalage relatif des formules, déplacement par `Alt + Glisser-déposer` et **sauvegarde automatique** avec récupération après incident.
 - 🔒 **Moteur de formules sûr** : parseur AST récursif descendant écrit en Python pur (**sans `eval()`**) avec graphe de dépendances incrémental.
@@ -98,6 +132,9 @@ mini_excel/
 │   ├── conditional_format.py       ✨ Règles de mise en forme conditionnelle
 │   ├── data_tools.py               🔽 Tri cohérent, filtres, recherche & doublons
 │   ├── clipboard.py                📋 Copier / Couper / Coller & décalage de formules
+│   ├── macros.py                   🎬 Définitions de macros & bibliothèque personnelle
+│   ├── macro_runner.py             ⏺️ Enregistreur & exécuteur de macros
+│   ├── command_log.py              🧾 Journal persistant des commandes (Ctrl+H)
 │   └── history.py                  ↩️ Historique Annuler / Rétablir
 ├── charts/                         📊 Visualisation
 │   └── chart_manager.py            📈 Modèles de graphiques & rendu Matplotlib
@@ -115,8 +152,12 @@ mini_excel/
 │   ├── cell_delegate.py            🖌️ Rendu des bordures personnalisées
 │   ├── chart_panel.py              📊 Panneau de graphiques intégré à la feuille
 │   ├── dialogs.py                  🎛️ Dialogues Format, CSV, PDF, Tri, Filtre, MFC, Graphique
+│   ├── macro_dialogs.py            🎬 Gestionnaire & éditeur de macros (Alt+F8)
 │   ├── formula_bar.py              ✍️ Barre d'adresse & formule
 │   ├── sheet_tabs.py               📑 Onglets multi-feuilles
+│   ├── documentation.py            📘 Documentation intégrée (F1) avec sommaire & recherche
+│   ├── system_settings.py          ⚙️ Paramètres système (version, dates, licences)
+│   ├── onboarding.py               🧭 Premier lancement, mentions légales & installation
 │   └── main_window.py              🏠 Fenêtre principale, menus, barre d'outils & autosave
 └── tests/                          🧪 Suite de tests automatisés
     ├── test_step1_core.py
@@ -157,9 +198,16 @@ bash mini_excel/packaging/install_debian.sh
 # Ou lancement direct depuis le dépôt :
 bash mini_excel/run_mini_excel.sh
 
-# 3. Lancer la suite complète de tests automatisés (6 modules, 53 tests)
-python3 -m unittest discover -s mini_excel/tests -v
+# 3. Lancer la suite complète de tests automatisés (7 modules, 71 tests)
+python3 -m pytest mini_excel/tests -v
 ```
+
+> 💡 **Débutants** : au premier lancement, Mini-Excel affiche un écran de
+> bienvenue avec un bouton **« 📲 Installer l'application »** qui exécute
+> l'installation pour vous (raccourci dans le menu des applications et sur le
+> bureau, avec icône). Le bouton reste disponible à tout moment dans
+> **Aide → Installer l'application...**. Sur mobile, ouvrez la version web
+> puis utilisez « Ajouter à l'écran d'accueil » de votre navigateur.
 
 ---
 

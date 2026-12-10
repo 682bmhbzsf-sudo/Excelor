@@ -100,9 +100,11 @@ class FormatCellsDialog(QDialog):
         layout = QFormLayout(widget)
 
         self.font_combo = QFontComboBox()
+        self.font_combo.setToolTip("Choisissez la police d'écriture utilisée pour le texte des cellules sélectionnées.")
         if style.font_family:
             self.font_combo.setCurrentFont(QFont(style.font_family))
         self.use_custom_font = QCheckBox("Personnaliser la police")
+        self.use_custom_font.setToolTip("Cochez pour choisir une police différente de celle par défaut.")
         self.use_custom_font.setChecked(style.font_family is not None)
         self.font_combo.setEnabled(style.font_family is not None)
         self.use_custom_font.toggled.connect(self.font_combo.setEnabled)
@@ -113,9 +115,11 @@ class FormatCellsDialog(QDialog):
         layout.addRow("Police :", font_row)
 
         self.size_spin = QSpinBox()
+        self.size_spin.setToolTip("Choisissez la taille des caractères, entre 6 et 72 points.")
         self.size_spin.setRange(6, 72)
         self.size_spin.setValue(style.font_size or 10)
         self.use_custom_size = QCheckBox("Personnaliser la taille")
+        self.use_custom_size.setToolTip("Cochez pour utiliser une taille de police différente de celle par défaut.")
         self.use_custom_size.setChecked(style.font_size is not None)
         self.size_spin.setEnabled(style.font_size is not None)
         self.use_custom_size.toggled.connect(self.size_spin.setEnabled)
@@ -127,10 +131,13 @@ class FormatCellsDialog(QDialog):
 
         effects_row = QHBoxLayout()
         self.bold_check = QCheckBox("Gras")
+        self.bold_check.setToolTip("Cochez pour afficher le texte des cellules en gras.")
         self.bold_check.setChecked(style.bold)
         self.italic_check = QCheckBox("Italique")
+        self.italic_check.setToolTip("Cochez pour afficher le texte des cellules en italique.")
         self.italic_check.setChecked(style.italic)
         self.underline_check = QCheckBox("Souligné")
+        self.underline_check.setToolTip("Cochez pour souligner le texte des cellules sélectionnées.")
         self.underline_check.setChecked(style.underline)
         effects_row.addWidget(self.bold_check)
         effects_row.addWidget(self.italic_check)
@@ -139,8 +146,10 @@ class FormatCellsDialog(QDialog):
 
         # Couleur du texte
         self.text_color_btn = QPushButton("Choisir...")
+        self.text_color_btn.setToolTip("Ouvre une palette pour choisir la couleur du texte des cellules.")
         self.text_color_btn.clicked.connect(self._pick_text_color)
         self.text_color_clear = QPushButton("Défaut")
+        self.text_color_clear.setToolTip("Remet la couleur de texte par défaut (noire).")
         self.text_color_clear.clicked.connect(self._clear_text_color)
         self.text_color_preview = QLabel()
         self.text_color_preview.setFixedSize(26, 20)
@@ -153,8 +162,10 @@ class FormatCellsDialog(QDialog):
 
         # Couleur de fond
         self.bg_color_btn = QPushButton("Choisir...")
+        self.bg_color_btn.setToolTip("Ouvre une palette pour choisir la couleur de fond des cellules.")
         self.bg_color_btn.clicked.connect(self._pick_bg_color)
         self.bg_color_clear = QPushButton("Aucune")
+        self.bg_color_clear.setToolTip("Supprime la couleur de fond des cellules sélectionnées.")
         self.bg_color_clear.clicked.connect(self._clear_bg_color)
         self.bg_color_preview = QLabel()
         self.bg_color_preview.setFixedSize(26, 20)
@@ -172,6 +183,7 @@ class FormatCellsDialog(QDialog):
         layout = QFormLayout(widget)
 
         self.h_align_combo = QComboBox()
+        self.h_align_combo.setToolTip("Choisissez la position du texte horizontalement : gauche, centre ou droite.")
         self.h_align_combo.addItem("Automatique (selon type)", None)
         self.h_align_combo.addItem("Gauche", "left")
         self.h_align_combo.addItem("Centré", "center")
@@ -181,6 +193,7 @@ class FormatCellsDialog(QDialog):
         layout.addRow("Alignement horizontal :", self.h_align_combo)
 
         self.v_align_combo = QComboBox()
+        self.v_align_combo.setToolTip("Choisissez la position du texte verticalement : haut, milieu ou bas.")
         self.v_align_combo.addItem("Milieu (défaut)", None)
         self.v_align_combo.addItem("Haut", "top")
         self.v_align_combo.addItem("Milieu", "middle")
@@ -198,9 +211,13 @@ class FormatCellsDialog(QDialog):
         sides_group = QGroupBox("Côtés actifs")
         sides_layout = QHBoxLayout(sides_group)
         self.border_top = QCheckBox("Haut")
+        self.border_top.setToolTip("Cochez pour tracer une bordure sur le côté haut des cellules.")
         self.border_bottom = QCheckBox("Bas")
+        self.border_bottom.setToolTip("Cochez pour tracer une bordure sur le côté bas des cellules.")
         self.border_left = QCheckBox("Gauche")
+        self.border_left.setToolTip("Cochez pour tracer une bordure sur le côté gauche des cellules.")
         self.border_right = QCheckBox("Droite")
+        self.border_right.setToolTip("Cochez pour tracer une bordure sur le côté droit des cellules.")
 
         self.border_top.setChecked("top" in style.borders)
         self.border_bottom.setChecked("bottom" in style.borders)
@@ -213,6 +230,7 @@ class FormatCellsDialog(QDialog):
 
         opts = QFormLayout()
         self.border_style_combo = QComboBox()
+        self.border_style_combo.setToolTip("Choisissez l'épaisseur ou le style du trait des bordures.")
         self.border_style_combo.addItem("Trait fin", "thin")
         self.border_style_combo.addItem("Trait moyen", "medium")
         self.border_style_combo.addItem("Pointillés", "dashed")
@@ -226,6 +244,7 @@ class FormatCellsDialog(QDialog):
         opts.addRow("Style de trait :", self.border_style_combo)
 
         self.border_color_btn = QPushButton("Couleur de bordure...")
+        self.border_color_btn.setToolTip("Ouvre une palette pour choisir la couleur des bordures tracées.")
         self.border_color_btn.clicked.connect(self._pick_border_color)
         self.border_color_preview = QLabel()
         self.border_color_preview.setFixedSize(26, 20)
@@ -243,11 +262,13 @@ class FormatCellsDialog(QDialog):
         layout = QFormLayout(widget)
 
         self.fmt_combo = QComboBox()
+        self.fmt_combo.setToolTip("Choisissez le format d'affichage : monnaie, pourcentage, date, etc.")
         for code, label in BUILTIN_NUMBER_FORMATS:
             self.fmt_combo.addItem(label, code)
         self.fmt_combo.addItem("Personnalisé...", "__custom__")
 
         self.custom_fmt_edit = QLineEdit()
+        self.custom_fmt_edit.setToolTip("Saisissez votre propre code de format, par exemple #,##0.0 \"kg\".")
         self.custom_fmt_edit.setPlaceholderText('Ex: #,##0.0 "kg" ou dd/mm/yyyy')
 
         if current_fmt is None or current_fmt == "general":
@@ -374,6 +395,7 @@ class CsvOptionsDialog(QDialog):
         layout = QFormLayout(self)
 
         self.sep_combo = QComboBox()
+        self.sep_combo.setToolTip("Choisissez le caractère qui sépare les colonnes dans le fichier CSV.")
         if not is_export:
             self.sep_combo.addItem("Détection automatique", "auto")
         self.sep_combo.addItem("Point-virgule (;)", ";")
@@ -382,6 +404,7 @@ class CsvOptionsDialog(QDialog):
         layout.addRow("Séparateur :", self.sep_combo)
 
         self.enc_combo = QComboBox()
+        self.enc_combo.setToolTip("Choisissez l'encodage des caractères ; UTF-8 avec BOM est conseillé pour Excel.")
         if not is_export:
             self.enc_combo.addItem("Détection automatique", "auto")
         self.enc_combo.addItem("UTF-8 avec BOM (recommandé Excel)", "utf-8-sig")
@@ -391,6 +414,7 @@ class CsvOptionsDialog(QDialog):
         layout.addRow("Encodage :", self.enc_combo)
 
         self.export_formulas_chk = QCheckBox("Exporter les formules brutes (=...)")
+        self.export_formulas_chk.setToolTip("Cochez pour exporter les formules telles quelles au lieu de leurs résultats.")
         self.export_formulas_chk.setVisible(is_export)
         if is_export:
             layout.addRow("", self.export_formulas_chk)
@@ -421,15 +445,20 @@ class PrintSettingsDialog(QDialog):
         layout = QFormLayout(self)
 
         self.orientation_combo = QComboBox()
+        self.orientation_combo.setToolTip("Choisissez l'orientation de la page : verticale (portrait) ou horizontale (paysage).")
         self.orientation_combo.addItem("Portrait", False)
         self.orientation_combo.addItem("Paysage", True)
         self.orientation_combo.setCurrentIndex(1 if opts.landscape else 0)
         layout.addRow("Orientation :", self.orientation_combo)
 
         self.margin_top = QDoubleSpinBox()
+        self.margin_top.setToolTip("Définissez la marge vide en haut de la page, en millimètres.")
         self.margin_bottom = QDoubleSpinBox()
+        self.margin_bottom.setToolTip("Définissez la marge vide en bas de la page, en millimètres.")
         self.margin_left = QDoubleSpinBox()
+        self.margin_left.setToolTip("Définissez la marge vide à gauche de la page, en millimètres.")
         self.margin_right = QDoubleSpinBox()
+        self.margin_right.setToolTip("Définissez la marge vide à droite de la page, en millimètres.")
         for spin, val in (
             (self.margin_top, opts.margin_top_mm),
             (self.margin_bottom, opts.margin_bottom_mm),
@@ -453,14 +482,17 @@ class PrintSettingsDialog(QDialog):
         layout.addRow("Marges :", margins_row)
 
         self.fit_width_chk = QCheckBox("Ajuster toutes les colonnes à la largeur de la page")
+        self.fit_width_chk.setToolTip("Cochez pour réduire l'impression afin que toutes les colonnes tiennent sur une page.")
         self.fit_width_chk.setChecked(opts.fit_to_page_width)
         layout.addRow("", self.fit_width_chk)
 
         self.gridlines_chk = QCheckBox("Afficher le quadrillage")
+        self.gridlines_chk.setToolTip("Cochez pour imprimer les lignes du tableau autour des cellules.")
         self.gridlines_chk.setChecked(opts.show_gridlines)
         layout.addRow("", self.gridlines_chk)
 
         self.headers_chk = QCheckBox("Afficher les en-têtes (A, B... / 1, 2...)")
+        self.headers_chk.setToolTip("Cochez pour imprimer les lettres de colonnes et les numéros de lignes.")
         self.headers_chk.setChecked(opts.show_headers)
         layout.addRow("", self.headers_chk)
 
@@ -499,6 +531,7 @@ class SortDialog(QDialog):
         layout = QFormLayout(self)
 
         self.col_combo = QComboBox()
+        self.col_combo.setToolTip("Choisissez la colonne qui sert de clé de tri des lignes.")
         for col_idx, label in available_cols:
             self.col_combo.addItem(label, col_idx)
         idx = self.col_combo.findData(default_col)
@@ -506,17 +539,20 @@ class SortDialog(QDialog):
         layout.addRow("Trier selon :", self.col_combo)
 
         self.order_combo = QComboBox()
+        self.order_combo.setToolTip("Choisissez l'ordre du tri : croissant (A vers Z) ou décroissant (Z vers A).")
         self.order_combo.addItem("Croissant (A → Z, 0 → 9)", True)
         self.order_combo.addItem("Décroissant (Z → A, 9 → 0)", False)
         layout.addRow("Ordre :", self.order_combo)
 
         self.mode_combo = QComboBox()
+        self.mode_combo.setToolTip("Laissez « Automatique » pour détecter seul si les valeurs sont des nombres ou du texte.")
         self.mode_combo.addItem("Automatique", "auto")
         self.mode_combo.addItem("Numérique", "numeric")
         self.mode_combo.addItem("Alphabétique", "alpha")
         layout.addRow("Type de tri :", self.mode_combo)
 
         self.has_header_chk = QCheckBox("La première ligne est un en-tête (ne pas trier)")
+        self.has_header_chk.setToolTip("Cochez pour garder la première ligne (titres des colonnes) à sa place.")
         self.has_header_chk.setChecked(True)
         layout.addRow("", self.has_header_chk)
 
@@ -553,6 +589,7 @@ class FilterDialog(QDialog):
         layout = QVBoxLayout(self)
 
         self.contains_edit = QLineEdit()
+        self.contains_edit.setToolTip("Saisissez un texte : seules les lignes qui le contiennent seront affichées.")
         self.contains_edit.setPlaceholderText("Filtrer par texte contenu (optionnel)...")
         if current_spec and current_spec.get("contains"):
             self.contains_edit.setText(str(current_spec["contains"]))
@@ -561,7 +598,9 @@ class FilterDialog(QDialog):
 
         btn_row = QHBoxLayout()
         btn_all = QPushButton("Tout cocher")
+        btn_all.setToolTip("Coche toutes les valeurs de la liste pour les garder toutes.")
         btn_none = QPushButton("Tout décocher")
+        btn_none.setToolTip("Décoche toutes les valeurs pour n'en garder aucune.")
         btn_all.clicked.connect(lambda: self._set_all(True))
         btn_none.clicked.connect(lambda: self._set_all(False))
         btn_row.addWidget(btn_all)
@@ -569,6 +608,7 @@ class FilterDialog(QDialog):
         layout.addLayout(btn_row)
 
         self.list_widget = QListWidget()
+        self.list_widget.setToolTip("Cochez les valeurs à garder ; les lignes des valeurs décochées seront masquées.")
         allowed = (
             set(current_spec["allowed_values"])
             if current_spec and "allowed_values" in current_spec
@@ -621,13 +661,17 @@ class FindDialog(QDialog):
 
         form = QFormLayout()
         self.query_edit = QLineEdit()
+        self.query_edit.setToolTip("Saisissez le texte ou le nombre que vous cherchez dans les cellules.")
         self.query_edit.setPlaceholderText("Texte ou valeur à rechercher...")
         form.addRow("Rechercher :", self.query_edit)
         layout.addLayout(form)
 
         self.case_chk = QCheckBox("Respecter la casse")
+        self.case_chk.setToolTip("Cochez pour distinguer majuscules et minuscules lors de la recherche.")
         self.entire_chk = QCheckBox("Cellule entière uniquement")
+        self.entire_chk.setToolTip("Cochez pour trouver seulement les cellules égales exactement au texte cherché.")
         self.all_sheets_chk = QCheckBox("Rechercher dans tout le classeur")
+        self.all_sheets_chk.setToolTip("Cochez pour chercher dans toutes les feuilles, pas seulement l'active.")
         layout.addWidget(self.case_chk)
         layout.addWidget(self.entire_chk)
         layout.addWidget(self.all_sheets_chk)
@@ -638,9 +682,12 @@ class FindDialog(QDialog):
 
         btn_row = QHBoxLayout()
         btn_prev = QPushButton("Précédent")
+        btn_prev.setToolTip("Va au résultat précédent de la recherche.")
         btn_next = QPushButton("Suivant")
+        btn_next.setToolTip("Va au résultat suivant de la recherche.")
         btn_next.setDefault(True)
         btn_close = QPushButton("Fermer")
+        btn_close.setToolTip("Ferme la fenêtre de recherche sans rien modifier.")
         btn_prev.clicked.connect(lambda: self._trigger(-1))
         btn_next.clicked.connect(lambda: self._trigger(1))
         btn_close.clicked.connect(self.close)
@@ -671,6 +718,7 @@ class RemoveDuplicatesDialog(QDialog):
         layout.addWidget(QLabel("Colonnes à comparer pour détecter les doublons :"))
 
         self.list_widget = QListWidget()
+        self.list_widget.setToolTip("Cochez les colonnes à comparer : deux lignes identiques sur ces colonnes seront supprimées.")
         for col_idx, label in cols:
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, col_idx)
@@ -680,6 +728,7 @@ class RemoveDuplicatesDialog(QDialog):
         layout.addWidget(self.list_widget, stretch=1)
 
         self.header_chk = QCheckBox("Ignorer la première ligne (en-têtes)")
+        self.header_chk.setToolTip("Cochez pour ne jamais supprimer la première ligne des titres.")
         self.header_chk.setChecked(True)
         layout.addWidget(self.header_chk)
 
@@ -712,6 +761,7 @@ class ChartDialog(QDialog):
         layout = QFormLayout(self)
 
         self.type_combo = QComboBox()
+        self.type_combo.setToolTip("Choisissez le style du graphique : courbe, barres, secteurs, etc.")
         for code, label in CHART_TYPES:
             self.type_combo.addItem(label, code)
         idx = self.type_combo.findData(initial.chart_type)
@@ -719,9 +769,11 @@ class ChartDialog(QDialog):
         layout.addRow("Type de graphique :", self.type_combo)
 
         self.title_edit = QLineEdit(initial.title)
+        self.title_edit.setToolTip("Saisissez le titre qui apparaîtra au-dessus du graphique.")
         layout.addRow("Titre :", self.title_edit)
 
         self.categories_edit = QLineEdit(initial.categories_range or "")
+        self.categories_edit.setToolTip("Indiquez la plage des étiquettes, par exemple A2:A10 (facultatif).")
         self.categories_edit.setPlaceholderText("Ex: A2:A10 (optionnel)")
         layout.addRow("Plage des catégories :", self.categories_edit)
 
@@ -739,6 +791,7 @@ class ChartDialog(QDialog):
         layout.addRow("Séries (Nom=Plage; ...) :", self.series_edit)
 
         self.legend_chk = QCheckBox("Afficher la légende")
+        self.legend_chk.setToolTip("Cochez pour afficher la légende qui identifie chaque série du graphique.")
         self.legend_chk.setChecked(initial.show_legend)
         layout.addRow("", self.legend_chk)
 
@@ -796,9 +849,11 @@ class ConditionalFormatDialog(QDialog):
         # Liste des règles existantes
         layout.addWidget(QLabel("Règles actives sur la feuille :"))
         self.rules_list = QListWidget()
+        self.rules_list.setToolTip("Liste des règles existantes ; sélectionnez-en une avant de la supprimer.")
         layout.addWidget(self.rules_list, stretch=1)
 
         btn_del = QPushButton("Supprimer la règle sélectionnée")
+        btn_del.setToolTip("Supprime la règle sélectionnée dans la liste ci-dessus.")
         btn_del.clicked.connect(self._remove_selected_rule)
         layout.addWidget(btn_del)
 
@@ -808,27 +863,35 @@ class ConditionalFormatDialog(QDialog):
 
         r1, c1, r2, c2 = default_range
         self.range_edit = QLineEdit(f"{cell_ref(r1, c1)}:{cell_ref(r2, c2)}")
+        self.range_edit.setToolTip("Indiquez la plage de cellules concernée, par exemple B2:B20.")
         form.addRow("Plage :", self.range_edit)
 
         self.op_combo = QComboBox()
+        self.op_combo.setToolTip("Choisissez la condition qui déclenchera la mise en forme (supérieur, entre...).")
         for code, label in VALID_CF_OPERATORS:
             self.op_combo.addItem(label, code)
         self.op_combo.currentIndexChanged.connect(self._on_op_changed)
         form.addRow("Condition :", self.op_combo)
 
         self.val1_edit = QLineEdit("100")
+        self.val1_edit.setToolTip("Saisissez la première valeur à comparer avec chaque cellule.")
         self.val2_edit = QLineEdit("200")
+        self.val2_edit.setToolTip("Saisissez la seconde valeur, utilisée seulement pour la condition « entre ».")
         self.val2_edit.setEnabled(False)
         form.addRow("Valeur 1 :", self.val1_edit)
         form.addRow("Valeur 2 (si 'entre') :", self.val2_edit)
 
         colors_row = QHBoxLayout()
         btn_bg = QPushButton("Couleur fond...")
+        btn_bg.setToolTip("Choisissez la couleur de fond appliquée aux cellules qui remplissent la condition.")
         btn_bg.clicked.connect(self._pick_bg)
         btn_tc = QPushButton("Couleur texte...")
+        btn_tc.setToolTip("Choisissez la couleur du texte appliquée aux cellules qui remplissent la condition.")
         btn_tc.clicked.connect(self._pick_tc)
         self.bold_chk = QCheckBox("Gras")
+        self.bold_chk.setToolTip("Cochez pour mettre en gras les cellules qui remplissent la condition.")
         self.italic_chk = QCheckBox("Italique")
+        self.italic_chk.setToolTip("Cochez pour mettre en italique les cellules qui remplissent la condition.")
         colors_row.addWidget(btn_bg)
         colors_row.addWidget(btn_tc)
         colors_row.addWidget(self.bold_chk)
@@ -836,6 +899,7 @@ class ConditionalFormatDialog(QDialog):
         form.addRow("Style appliqué :", colors_row)
 
         btn_add = QPushButton("Ajouter la règle")
+        btn_add.setToolTip("Ajoute cette nouvelle règle à la liste des règles actives.")
         btn_add.clicked.connect(self._add_rule)
         form.addRow(btn_add)
 
@@ -932,6 +996,7 @@ class FunctionBrowserDialog(QDialog):
         # Barre de recherche et filtre par catégorie
         top_row = QHBoxLayout()
         self.search_edit = QLineEdit(initial_query)
+        self.search_edit.setToolTip("Tapez un nom ou un mot-clé pour retrouver une fonction dans le catalogue.")
         self.search_edit.setPlaceholderText(
             "Rechercher une fonction, un alias (SUM, IF...) ou un mot-clé..."
         )
@@ -939,6 +1004,7 @@ class FunctionBrowserDialog(QDialog):
         self.search_edit.textChanged.connect(self._refresh_list)
 
         self.category_combo = QComboBox()
+        self.category_combo.setToolTip("Filtrez la liste en choisissant une catégorie de fonctions.")
         self.category_combo.addItem("Toutes les catégories", "Toutes")
         categories = sorted({doc.category for doc in self._registry.list_docs()})
         for cat in categories:
@@ -955,6 +1021,7 @@ class FunctionBrowserDialog(QDialog):
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
 
         self.func_list = QListWidget()
+        self.func_list.setToolTip("Sélectionnez une fonction pour voir sa syntaxe, sa description et un exemple.")
         self.func_list.currentItemChanged.connect(self._on_selection_changed)
         self.func_list.itemDoubleClicked.connect(lambda _item: self._insert_template())
         splitter.addWidget(self.func_list)
@@ -1057,12 +1124,15 @@ class FunctionBrowserDialog(QDialog):
         btn_row = QHBoxLayout()
         self.btn_insert = QPushButton("Insérer la fonction")
         self.btn_insert.setDefault(True)
+        self.btn_insert.setToolTip("Insère le modèle de la fonction sélectionnée dans la cellule active.")
         self.btn_insert.clicked.connect(self._insert_template)
 
         self.btn_example = QPushButton(f"Copier l'exemple dans {self._target_cell_ref}")
+        self.btn_example.setToolTip(f"Copie l'exemple complet directement dans la cellule {self._target_cell_ref}.")
         self.btn_example.clicked.connect(self._on_example_clicked)
 
         btn_close = QPushButton("Fermer")
+        btn_close.setToolTip("Ferme le catalogue sans insérer de fonction.")
         btn_close.clicked.connect(self.reject)
 
         btn_row.addWidget(self.btn_insert)
@@ -1214,6 +1284,7 @@ class CommandHistoryDialog(QDialog):
         self.keep_chk = QCheckBox(
             "Conserver automatiquement l'historique de toutes les commandes tapées (base locale)"
         )
+        self.keep_chk.setToolTip("Cochez pour enregistrer automatiquement chaque commande dans l'historique.")
         self.keep_chk.setChecked(pref is not False)
         self.keep_chk.toggled.connect(self._on_keep_toggled)
         layout.addWidget(self.keep_chk)
@@ -1221,6 +1292,7 @@ class CommandHistoryDialog(QDialog):
         # Barre de recherche et filtres
         filter_row = QHBoxLayout()
         self.search_edit = QLineEdit()
+        self.search_edit.setToolTip("Tapez un mot pour filtrer l'historique : formule, valeur, action ou cellule.")
         self.search_edit.setPlaceholderText(
             "Rechercher une formule, valeur, action ou cellule (=SOMME, B2...)..."
         )
@@ -1228,6 +1300,7 @@ class CommandHistoryDialog(QDialog):
         self.search_edit.textChanged.connect(self._refresh_table)
 
         self.category_combo = QComboBox()
+        self.category_combo.setToolTip("Filtrez l'historique en choisissant le type de commandes à afficher.")
         self.category_combo.addItem("Toutes les catégories", "Toutes")
         default_cats = [
             "Formule",
@@ -1246,6 +1319,7 @@ class CommandHistoryDialog(QDialog):
         self.category_combo.currentIndexChanged.connect(self._refresh_table)
 
         self.current_wb_chk = QCheckBox(f"Classeur actif ({current_workbook_name})")
+        self.current_wb_chk.setToolTip("Cochez pour n'afficher que les commandes du classeur ouvert.")
         self.current_wb_chk.toggled.connect(self._refresh_table)
 
         filter_row.addWidget(QLabel("Rechercher :"))
@@ -1257,6 +1331,7 @@ class CommandHistoryDialog(QDialog):
 
         # Tableau chronologique (du plus récent au plus ancien)
         self.table = QTableWidget(0, 6, self)
+        self.table.setToolTip("Tableau de l'historique ; cliquez sur une ligne pour la réutiliser, double-cliquez pour appliquer.")
         self.table.setHorizontalHeaderLabels(
             ["Date / Heure", "Catégorie", "Feuille", "Cible", "Action", "Commande / Valeur tapée"]
         )
@@ -1284,21 +1359,27 @@ class CommandHistoryDialog(QDialog):
         btn_row = QHBoxLayout()
         self.btn_apply = QPushButton(f"Réappliquer dans {self._target_cell_ref}")
         self.btn_apply.setDefault(True)
+        self.btn_apply.setToolTip("Redit la commande sélectionnée dans la cellule indiquée.")
         self.btn_apply.clicked.connect(self._apply_to_cell)
 
         self.btn_formula_bar = QPushButton("Mettre dans la barre de formule")
+        self.btn_formula_bar.setToolTip("Place la commande sélectionnée dans la barre de formule, sans l'exécuter.")
         self.btn_formula_bar.clicked.connect(self._send_to_formula_bar)
 
         self.btn_copy = QPushButton("Copier")
+        self.btn_copy.setToolTip("Copie la commande sélectionnée dans le presse-papiers.")
         self.btn_copy.clicked.connect(self._copy_selected)
 
         btn_export = QPushButton("Exporter CSV...")
+        btn_export.setToolTip("Enregistre tout l'historique affiché dans un fichier CSV.")
         btn_export.clicked.connect(self._export_csv)
 
         btn_clear = QPushButton("Vider l'historique...")
+        btn_clear.setToolTip("Supprime définitivement toutes les commandes enregistrées (demande confirmation).")
         btn_clear.clicked.connect(self._clear_history)
 
         btn_close = QPushButton("Fermer")
+        btn_close.setToolTip("Ferme l'historique sans rien modifier.")
         btn_close.clicked.connect(self.reject)
 
         btn_row.addWidget(self.btn_apply)

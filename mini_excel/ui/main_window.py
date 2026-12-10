@@ -102,6 +102,7 @@ from mini_excel.ui.dialogs import (
 from mini_excel.ui.documentation import DocumentationDialog
 from mini_excel.ui.formula_bar import FormulaBar
 from mini_excel.ui.macro_dialogs import MacroManagerDialog, RecordMacroDialog
+from mini_excel.ui.onboarding import install_desktop_application
 from mini_excel.ui.sheet_tabs import SheetTabBar
 from mini_excel.ui.spreadsheet_model import SpreadsheetModel
 from mini_excel.ui.spreadsheet_view import SpreadsheetView
@@ -626,6 +627,14 @@ class MainWindow(QMainWindow):
         self.action_settings.triggered.connect(self._open_system_settings)
         help_menu.addAction(self.action_settings)
 
+        self.action_install_app = QAction("&Installer l'application...", self)
+        self.action_install_app.setToolTip(
+            "Ajoute Mini-Excel au menu des applications et au bureau "
+            "(raccourci avec icône). Idéal pour les débutants."
+        )
+        self.action_install_app.triggered.connect(self._install_application)
+        help_menu.addAction(self.action_install_app)
+
         self.action_about = QAction("À propos de Mini-Excel", self)
         self.action_about.triggered.connect(self._show_about)
         help_menu.addAction(self.action_about)
@@ -859,6 +868,28 @@ class MainWindow(QMainWindow):
         # Façon LibreOffice : boutons icônes seuls (les libellés restent dans
         # les menus et les info-bulles)
         self.main_toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+
+        toolbar_tooltips = {
+            self.action_new: "Créer un nouveau classeur vide (Ctrl+N).",
+            self.action_open: "Ouvrir un classeur existant (.mxl, .xlsx ou .csv) (Ctrl+O).",
+            self.action_save: "Enregistrer le classeur courant (Ctrl+S). Pensez à sauvegarder régulièrement !",
+            self.action_undo: "Annuler la dernière action (Ctrl+Z).",
+            self.action_redo: "Rétablir la dernière action annulée (Ctrl+Y).",
+            self.action_copy: "Copier la plage sélectionnée (Ctrl+C). Les formules s'adaptent au collage.",
+            self.action_cut: "Couper la plage sélectionnée pour la coller ailleurs (Ctrl+X).",
+            self.action_paste: "Coller la plage copiée ou coupée à l'emplacement sélectionné (Ctrl+V).",
+            self.action_text_color: "Changer la couleur du texte des cellules sélectionnées.",
+            self.action_bg_color: "Changer la couleur de fond des cellules sélectionnées.",
+            self.action_align_left: "Aligner le contenu des cellules à gauche.",
+            self.action_align_center: "Centrer le contenu des cellules.",
+            self.action_align_right: "Aligner le contenu des cellules à droite.",
+            self.action_insert_row: "Insérer une ligne vide au-dessus de la cellule active.",
+            self.action_insert_col: "Insérer une colonne vide à gauche de la cellule active.",
+            self.action_clear_cell: "Effacer le contenu des cellules sélectionnées (Suppr).",
+            self.action_add_sheet: "Ajouter une nouvelle feuille au classeur.",
+        }
+        for action, tip in toolbar_tooltips.items():
+            action.setToolTip(tip)
 
     def _create_hamburger_button(self) -> None:
         """Ajoute le bouton ☰ regroupant toutes les fonctionnalités par catégorie."""
@@ -2602,6 +2633,10 @@ class MainWindow(QMainWindow):
         if result.warnings:
             msg += f" Avertissement : {result.warnings[0]}"
         self.statusBar().showMessage(msg, 5000)
+
+    def _install_application(self) -> None:
+        """Ajoute l'application au bureau / menu des applications (Linux)."""
+        install_desktop_application(self)
 
     def _open_system_settings(self) -> None:
         """Ouvre le panneau des paramètres système (version, dates, licences)."""
