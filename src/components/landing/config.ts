@@ -36,6 +36,13 @@ export const INSTALL_STEPS = [
   },
 ] as const;
 
+/**
+ * Installation en une seule commande : le script télécharge le paquet .deb
+ * de la release et l'installe (venv et dépendances créés automatiquement).
+ */
+export const ONE_LINE_INSTALL =
+  "curl -fsSL https://raw.githubusercontent.com/682bmhbzsf-sudo/Excelor/main/install.sh | bash";
+
 export interface GalleryImage {
   src: string;
   caption: string;
