@@ -15,6 +15,7 @@ from mini_excel.charts.chart_manager import (
     build_chart_spec_from_selection,
     extract_chart_data,
     render_chart_on_figure,
+    resolve_chart_selection,
 )
 from mini_excel.core.conditional_format import (
     ConditionalRule,
@@ -299,8 +300,46 @@ class TestConditionalFormattingAndCharts(unittest.TestCase):
                 series=[{"name": "Val", "range": "B2:B3"}],
             )
             fig = Figure(figsize=(4, 3))
-            render_chart_on_figure(ws, spec, fig)
+            render_chart_on_figure(ws, spec, fig, selected=(0, 1))
             self.assertEqual(len(fig.axes), 1)
+
+    def test_resolve_chart_selection_highlights_cells_and_series(self) -> None:
+        wb = Workbook("GraphSelect")
+        ws = wb.active_sheet
+        ws.set_cell_input(0, 0, "Jan")
+        ws.set_cell_input(1, 0, "Fév")
+        ws.set_cell_input(2, 0, "Mar")
+        ws.set_cell_input(0, 1, 10)
+        ws.set_cell_input(1, 1, 20)
+        # C2 (index 1 de Série 2) volontairement vide pour vérifier le cas 0
+        ws.set_cell_input(0, 2, 15)
+        ws.set_cell_input(2, 2, 30)
+
+        spec = ChartSpec(
+            chart_type="column",
+            title="Comparatif",
+            categories_range="A1:A3",
+            series=[
+                {"name": "Série 1", "range": "B1:B3"},
+                {"name": "Série 2", "range": "C1:C3"},
+            ],
+        )
+
+        bar_info = resolve_chart_selection(ws, spec, series_index=1, point_index=1)
+        assert bar_info is not None
+        self.assertEqual(
+            bar_info.highlight_ranges,
+            [(1, 2, 1, 2), (0, 2, 2, 2), (1, 0, 1, 0)],
+        )
+        self.assertEqual(bar_info.focus_coord, (1, 2))
+        self.assertIn("C2", bar_info.summary)
+
+        series_info = resolve_chart_selection(ws, spec, series_index=0, point_index=None)
+        assert series_info is not None
+        self.assertEqual(series_info.highlight_ranges, [(0, 1, 2, 1)])
+        self.assertEqual(series_info.focus_coord, (0, 1))
+
+        self.assertIsNone(resolve_chart_selection(ws, spec, series_index=9, point_index=0))
 
 
 if __name__ == "__main__":

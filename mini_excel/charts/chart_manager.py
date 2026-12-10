@@ -23,6 +23,18 @@ CHART_TYPES: list[tuple[str, str]] = [
 _RANGE_RE = re.compile(r"^\s*([^:]+?)(?::([^:]+?))?\s*$")
 
 
+@dataclass(frozen=True, slots=True)
+class ChartSelectionInfo:
+    """Informations de sélection d'un élément du graphique et cellules correspondantes."""
+
+    series_index: int
+    series_name: str
+    point_index: int | None
+    highlight_ranges: list[tuple[int, int, int, int]]
+    focus_coord: tuple[int, int] | None
+    summary: str
+
+
 @dataclass(slots=True)
 class ChartSpec:
     """Définition sérialisable d'un graphique intégré à une feuille."""
@@ -85,17 +97,76 @@ def _parse_range_bounds(range_str: str) -> tuple[int, int, int, int] | None:
     )
 
 
-def _read_range_flat(sheet: Worksheet, range_str: str) -> list[Any]:
+def _read_range_coords(range_str: str) -> list[tuple[int, int]]:
     bounds = _parse_range_bounds(range_str)
     if bounds is None:
         return []
     r1, c1, r2, c2 = bounds
-    values: list[Any] = []
+    coords: list[tuple[int, int]] = []
     for r in range(r1, r2 + 1):
         for c in range(c1, c2 + 1):
-            cell = sheet.get_cell(r, c)
-            values.append(cell.value if cell is not None else None)
-    return values
+            coords.append((r, c))
+    return coords
+
+
+def _read_range_flat(sheet: Worksheet, range_str: str) -> list[Any]:
+    return [
+        (cell.value if (cell := sheet.get_cell(r, c)) is not None else None)
+        for r, c in _read_range_coords(range_str)
+    ]
+
+
+def resolve_chart_selection(
+    sheet: Worksheet,
+    spec: ChartSpec,
+    series_index: int,
+    point_index: int | None = None,
+) -> ChartSelectionInfo | None:
+    """Retourne les plages/cellules du tableau associées à une barre, série ou point du graphique."""
+    if not (0 <= series_index < len(spec.series)):
+        return None
+
+    item = spec.series[series_index]
+    s_name = item.get("name") or f"Série {series_index + 1}"
+    rng_str = item.get("range", "")
+    series_bounds = _parse_range_bounds(rng_str)
+    series_coords = _read_range_coords(rng_str)
+    cat_coords = _read_range_coords(spec.categories_range) if spec.categories_range else []
+
+    highlight_ranges: list[tuple[int, int, int, int]] = []
+    focus_coord: tuple[int, int] | None = None
+
+    if point_index is not None and 0 <= point_index < len(series_coords):
+        pt_r, pt_c = series_coords[point_index]
+        highlight_ranges.append((pt_r, pt_c, pt_r, pt_c))
+        if series_bounds is not None and (
+            series_bounds[0] != series_bounds[2] or series_bounds[1] != series_bounds[3]
+        ):
+            highlight_ranges.append(series_bounds)
+        if 0 <= point_index < len(cat_coords):
+            cat_r, cat_c = cat_coords[point_index]
+            cat_box = (cat_r, cat_c, cat_r, cat_c)
+            if cat_box not in highlight_ranges:
+                highlight_ranges.append(cat_box)
+        focus_coord = (pt_r, pt_c)
+        val_txt = sheet.get_display_text(pt_r, pt_c) or "(vide)"
+        summary = f"{s_name} • {cell_ref(pt_r, pt_c)} = {val_txt}"
+        if rng_str:
+            summary += f" (colonne {rng_str})"
+    else:
+        if series_bounds is not None:
+            highlight_ranges.append(series_bounds)
+            focus_coord = (series_bounds[0], series_bounds[1])
+        summary = f"{s_name} ({rng_str})" if rng_str else s_name
+
+    return ChartSelectionInfo(
+        series_index=series_index,
+        series_name=s_name,
+        point_index=point_index,
+        highlight_ranges=highlight_ranges,
+        focus_coord=focus_coord,
+        summary=summary,
+    )
 
 
 def _to_float_or_zero(val: Any) -> float:
@@ -200,9 +271,11 @@ def render_chart_on_figure(
     sheet: Worksheet,
     spec: ChartSpec,
     figure: Any,
+    selected: tuple[int, int | None] | None = None,
 ) -> None:
-    """Dessine un graphique ChartSpec sur une Figure Matplotlib."""
+    """Dessine un graphique ChartSpec sur une Figure Matplotlib avec métadonnées cliquables."""
     figure.clear()
+    figure._mini_excel_bar_slots = []
     ax = figure.add_subplot(111)
 
     categories, series_list = extract_chart_data(sheet, spec)
@@ -222,13 +295,30 @@ def render_chart_on_figure(
     n_cats = len(categories)
     x_positions = list(range(n_cats))
     n_series = len(series_list)
+    bar_slots: list[tuple[str, float, float, int, int]] = []
 
     if spec.chart_type == "column":
         bar_w = 0.8 / max(1, n_series)
         for s_idx, (s_name, vals) in enumerate(series_list):
             padded = vals + [0.0] * (n_cats - len(vals))
             offsets = [x + (s_idx - (n_series - 1) / 2.0) * bar_w for x in x_positions]
-            ax.bar(offsets, padded, width=bar_w, label=s_name)
+            bars = ax.bar(offsets, padded, width=bar_w, label=s_name)
+            for pt_idx, rect in enumerate(bars):
+                rect._mini_excel_hit = (s_idx, pt_idx)
+                bar_slots.append(
+                    ("v", rect.get_x(), rect.get_x() + rect.get_width(), s_idx, pt_idx)
+                )
+                if selected is not None:
+                    is_sel = selected[0] == s_idx and (
+                        selected[1] is None or selected[1] == pt_idx
+                    )
+                    if is_sel:
+                        rect.set_edgecolor("#0f172a")
+                        rect.set_linewidth(2.0)
+                        rect.set_alpha(1.0)
+                        rect.set_zorder(4)
+                    else:
+                        rect.set_alpha(0.35)
         ax.set_xticks(x_positions)
         ax.set_xticklabels(categories, rotation=20 if n_cats > 5 else 0, ha="right" if n_cats > 5 else "center")
         ax.grid(axis="y", linestyle="--", alpha=0.4)
@@ -238,26 +328,64 @@ def render_chart_on_figure(
         for s_idx, (s_name, vals) in enumerate(series_list):
             padded = vals + [0.0] * (n_cats - len(vals))
             offsets = [y + (s_idx - (n_series - 1) / 2.0) * bar_h for y in x_positions]
-            ax.barh(offsets, padded, height=bar_h, label=s_name)
+            bars = ax.barh(offsets, padded, height=bar_h, label=s_name)
+            for pt_idx, rect in enumerate(bars):
+                rect._mini_excel_hit = (s_idx, pt_idx)
+                bar_slots.append(
+                    ("h", rect.get_y(), rect.get_y() + rect.get_height(), s_idx, pt_idx)
+                )
+                if selected is not None:
+                    is_sel = selected[0] == s_idx and (
+                        selected[1] is None or selected[1] == pt_idx
+                    )
+                    if is_sel:
+                        rect.set_edgecolor("#0f172a")
+                        rect.set_linewidth(2.0)
+                        rect.set_alpha(1.0)
+                        rect.set_zorder(4)
+                    else:
+                        rect.set_alpha(0.35)
         ax.set_yticks(x_positions)
         ax.set_yticklabels(categories)
         ax.invert_yaxis()
         ax.grid(axis="x", linestyle="--", alpha=0.4)
 
     elif spec.chart_type == "line":
-        for s_name, vals in series_list:
+        for s_idx, (s_name, vals) in enumerate(series_list):
             padded = vals + [0.0] * (n_cats - len(vals))
-            ax.plot(x_positions, padded, marker="o", linewidth=2, label=s_name)
+            lines = ax.plot(x_positions, padded, marker="o", linewidth=2, label=s_name)
+            for line in lines:
+                line._mini_excel_hit = (s_idx, None)
+                line.set_pickradius(8)
+                if selected is not None:
+                    if selected[0] == s_idx:
+                        line.set_linewidth(3.0)
+                        line.set_alpha(1.0)
+                        line.set_zorder(4)
+                        if selected[1] is not None and 0 <= selected[1] < len(padded):
+                            ax.scatter(
+                                [x_positions[selected[1]]],
+                                [padded[selected[1]]],
+                                s=90,
+                                facecolors="none",
+                                edgecolors="#0f172a",
+                                linewidths=2.0,
+                                zorder=5,
+                            )
+                    else:
+                        line.set_alpha(0.35)
         ax.set_xticks(x_positions)
         ax.set_xticklabels(categories, rotation=20 if n_cats > 5 else 0, ha="right" if n_cats > 5 else "center")
         ax.grid(True, linestyle="--", alpha=0.4)
 
     elif spec.chart_type == "pie":
-        s_name, vals = series_list[0]
-        positive_pairs = [
-            (cat, max(0.0, v)) for cat, v in zip(categories, vals) if v > 0
+        _s_name, vals = series_list[0]
+        positive_items = [
+            (orig_idx, cat, max(0.0, v))
+            for orig_idx, (cat, v) in enumerate(zip(categories, vals))
+            if v > 0
         ]
-        if not positive_pairs:
+        if not positive_items:
             ax.text(
                 0.5,
                 0.5,
@@ -268,14 +396,42 @@ def render_chart_on_figure(
             )
             ax.set_axis_off()
         else:
-            labels_p, vals_p = zip(*positive_pairs)
-            wedges, _, _ = ax.pie(vals_p, labels=labels_p, autopct="%1.1f%%", startangle=90)
+            orig_indices, labels_p, vals_p = zip(*positive_items)
+            explode = [
+                0.06 if (selected is not None and selected[0] == 0 and selected[1] == oi) else 0.0
+                for oi in orig_indices
+            ]
+            wedges, _, _ = ax.pie(
+                vals_p,
+                labels=labels_p,
+                autopct="%1.1f%%",
+                startangle=90,
+                explode=explode,
+            )
+            for oi, wedge in zip(orig_indices, wedges):
+                wedge._mini_excel_hit = (0, oi)
+                if selected is not None:
+                    if selected[0] == 0 and (selected[1] is None or selected[1] == oi):
+                        wedge.set_edgecolor("#0f172a")
+                        wedge.set_linewidth(2.0)
+                        wedge.set_alpha(1.0)
+                    else:
+                        wedge.set_alpha(0.4)
             ax.axis("equal")
             if spec.show_legend:
-                ax.legend(wedges, labels_p, loc="best", fontsize=8)
+                leg = ax.legend(wedges, labels_p, loc="best", fontsize=8)
+                handles = getattr(leg, "legend_handles", getattr(leg, "legendHandles", []))
+                for oi, h, txt in zip(orig_indices, handles, leg.get_texts()):
+                    h._mini_excel_hit = (0, oi)
+                    txt._mini_excel_hit = (0, oi)
 
     ax.set_title(spec.title or "Graphique", fontsize=11, fontweight="bold")
     if spec.show_legend and spec.chart_type != "pie":
-        ax.legend(loc="best", fontsize=8)
+        leg = ax.legend(loc="best", fontsize=8)
+        handles = getattr(leg, "legend_handles", getattr(leg, "legendHandles", []))
+        for s_idx, (h, txt) in enumerate(zip(handles, leg.get_texts())):
+            h._mini_excel_hit = (s_idx, None)
+            txt._mini_excel_hit = (s_idx, None)
 
+    figure._mini_excel_bar_slots = bar_slots
     figure.tight_layout()

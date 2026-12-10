@@ -655,6 +655,7 @@ class MainWindow(QMainWindow):
         self.chart_panel.addChartRequested.connect(self._add_chart_dialog)
         self.chart_panel.editChartRequested.connect(self._edit_chart_dialog)
         self.chart_panel.deleteChartRequested.connect(self._delete_chart)
+        self.chart_panel.chartSelectionChanged.connect(self._on_chart_selection_changed)
 
     def _on_workbook_modified(self) -> None:
         self.workbook.modified = True
@@ -723,6 +724,7 @@ class MainWindow(QMainWindow):
         sheet = self.workbook.active_sheet
         if not (0 <= row < sheet.row_count and 0 <= col < sheet.col_count):
             return
+        self.chart_panel.clear_selection(emit_signal=False)
         ref = cell_ref(row, col)
         raw_text = sheet.get_edit_text(row, col)
         self.formula_bar.set_cell_info(ref, raw_text)
@@ -762,6 +764,17 @@ class MainWindow(QMainWindow):
             if span.sheet_name is None or span.sheet_name.lower() == active_name
         ]
         self.model.set_reference_highlights(ranges)
+
+    def _on_chart_selection_changed(self, info: Any) -> None:
+        """Met en surbrillance dans la grille les cellules associées au graphique."""
+        if info is None:
+            self.model.clear_reference_highlights()
+            return
+        self.model.set_reference_highlights(info.highlight_ranges)
+        if info.focus_coord is not None:
+            fr, fc = info.focus_coord
+            self.view.scrollTo(self.model.index(fr, fc))
+        self.statusBar().showMessage(f"Graphique : {info.summary}", 6000)
 
     # ------------------------------------------------------------------
     # Actions de mise en forme (Étape 3)
