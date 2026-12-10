@@ -10,6 +10,7 @@ const NAV_LINKS = [
   {href: '#accueil', label: 'Accueil'},
   {href: '#fonctionnalites', label: 'Fonctionnalités'},
   {href: '#captures', label: 'Captures d\u2019écran'},
+  {href: '#tutoriel', label: 'Tutoriel vidéo'},
   {href: '#installation', label: 'Installation'},
   {href: SITE.docsUrl, label: 'Documentation', external: true},
 ];

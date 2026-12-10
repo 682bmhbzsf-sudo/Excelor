@@ -9,6 +9,7 @@ import BenefitsSection from './components/landing/BenefitsSection';
 import FeaturesSection from './components/landing/FeaturesSection';
 import FormatsSection from './components/landing/FormatsSection';
 import ScreenshotsGallery from './components/landing/ScreenshotsGallery';
+import VideoSection from './components/landing/VideoSection';
 import InstallationSection from './components/landing/InstallationSection';
 import GithubSection from './components/landing/GithubSection';
 import FinalCTA from './components/landing/FinalCTA';
@@ -24,6 +25,7 @@ export default function App() {
         <FeaturesSection />
         <FormatsSection />
         <ScreenshotsGallery />
+        <VideoSection />
         <InstallationSection />
         <GithubSection />
         <FinalCTA />
