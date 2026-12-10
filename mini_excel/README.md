@@ -59,6 +59,7 @@
 | `CONCAT` | `=CONCAT(A1;" - ";B1)` | Concaténation |
 
 > 💡 **Références prises en charge** : relatives (`A1`), absolues (`$A$1`), mixtes (`$A1`, `A$1`), plages (`B2:B10`) et inter-feuilles (`'Feuille 2'!A1`).  
+> 🌐 **Alias anglais** : chaque fonction accepte son équivalent Excel anglais (`SUM`, `AVERAGE`, `IF`, `SUMIF`, `COUNTIF`, `ROUND`, `TODAY`, `CONCATENATE`…).  
 > 🛡️ **Erreurs gérées** : `#DIV/0!`, `#REF!`, `#NOM?`, `#VALEUR!`, `#SYNTAXE!`, `#CIRC!`, `#ARG!`.
 
 ---
@@ -156,6 +157,14 @@ bash mini_excel/packaging/install_debian.sh
 # Ou lancement direct depuis le dépôt :
 bash mini_excel/run_mini_excel.sh
 
-# 3. Lancer la suite complète de tests automatisés
+# 3. Lancer la suite complète de tests automatisés (6 modules, 53 tests)
 python3 -m unittest discover -s mini_excel/tests -v
 ```
+
+---
+
+## 📚 Documentation complémentaire
+
+- 📘 [README](README.md) — présentation, fonctionnalités, installation (ce document)
+- 🧭 [CONTEXT](CONTEXT.md) — objectifs, principes de conception, architecture et conventions de code
+- 📜 [CHANGELOG](CHANGELOG.md) — historique des versions et changements notables
