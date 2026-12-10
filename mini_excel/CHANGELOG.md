@@ -7,6 +7,16 @@ et ce projet adhère au [Versionnage Sémantique](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+### 📦 Distribution
+- Script `packaging/build_deb.sh` : construction d'un **paquet Debian
+  `mini-excel_1.1.0_all.deb`** (application sous `/opt/mini-excel`, lanceur
+  `/usr/bin/mini-excel`, raccourci menu des applications + icône, venv créé
+  à l'installation, dépendances système déclarées).
+- La **landing page est embarquée dans le paquet .deb** : consultable hors
+  ligne via Aide → Site web du projet.
+- Le bouton « Télécharger » de la landing page pointe désormais vers le
+  paquet de la release GitHub v1.1.0.
+
 ### 🧭 Interface
 - **Aide → Site web du projet…** : la landing page de présentation est désormais
   **embarquée dans l'application** (`mini_excel/landing/`) et servie localement

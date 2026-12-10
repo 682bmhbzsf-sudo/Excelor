@@ -15,10 +15,10 @@ export const SITE = {
   testsCount: 71,
   /**
    * URL de téléchargement direct (GitHub Releases, paquet .deb, …).
-   * null tant qu'aucune release n'est publiée : les boutons
-   * « Télécharger » renvoient alors vers les instructions d'installation.
+   * Release v1.1.0 : paquet Debian « mini-excel_1.1.0_all.deb » (landing page incluse).
    */
-  downloadUrl: null as string | null,
+  downloadUrl:
+    "https://github.com/682bmhbzsf-sudo/Excelor/releases/download/v1.1.0/mini-excel_1.1.0_all.deb",
 };
 
 export const INSTALL_STEPS = [

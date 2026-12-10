@@ -187,6 +187,23 @@ mini_excel/
 
 ## 🐧 Installation & lancement sur Linux Debian 13
 
+### Option A — Paquet `.deb` (recommandé)
+
+Téléchargez [mini-excel_1.1.0_all.deb](https://github.com/682bmhbzsf-sudo/Excelor/releases/download/v1.1.0/mini-excel_1.1.0_all.deb)
+depuis la [page des releases](https://github.com/682bmhbzsf-sudo/Excelor/releases)
+puis installez-le :
+
+```bash
+sudo apt install ./mini-excel_1.1.0_all.deb
+```
+
+Le paquet installe l'application sous `/opt/mini-excel`, crée son environnement
+Python, ajoute le lanceur `mini-excel`, le raccourci du menu des applications
+et l'icône. **La landing page de présentation est embarquée** : elle est
+consultable hors ligne depuis Aide → Site web du projet.
+
+### Option B — Depuis les sources
+
 ```bash
 # 1. Prérequis système Debian 13
 sudo apt update
