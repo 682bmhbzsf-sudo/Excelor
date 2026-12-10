@@ -14,7 +14,15 @@ from mini_excel.core.history import HistoryManager
 from mini_excel.core.style import CellStyle
 from mini_excel.core.workbook import Workbook, col_index_to_letter
 from mini_excel.core.worksheet import Worksheet
-from mini_excel.ui.cell_delegate import BORDER_ROLE
+from mini_excel.ui.cell_delegate import BORDER_ROLE, HIGHLIGHT_ROLE
+
+_HIGHLIGHT_PALETTE: list[tuple[str, str]] = [
+    ("#dbeafe", "#2563eb"),
+    ("#dcfce7", "#16a34a"),
+    ("#fef3c7", "#d97706"),
+    ("#fce7f3", "#db2777"),
+    ("#ede9fe", "#7c3aed"),
+]
 
 
 class SpreadsheetModel(QAbstractTableModel):
@@ -33,6 +41,7 @@ class SpreadsheetModel(QAbstractTableModel):
         self._workbook: Workbook = workbook
         self._worksheet: Worksheet = workbook.active_sheet
         self._history: HistoryManager | None = history
+        self._ref_highlights: list[tuple[int, int, int, int, str, str]] = []
 
     def _record_undo(self, description: str) -> None:
         if self._history is not None:
@@ -49,13 +58,68 @@ class SpreadsheetModel(QAbstractTableModel):
         self.beginResetModel()
         self._workbook = workbook
         self._worksheet = workbook.active_sheet
+        self._ref_highlights.clear()
         self.endResetModel()
 
     def set_worksheet(self, worksheet: Worksheet) -> None:
         """Remplace la feuille affichée par le modèle."""
         self.beginResetModel()
         self._worksheet = worksheet
+        self._ref_highlights.clear()
         self.endResetModel()
+
+    def set_reference_highlights(self, ranges: list[tuple[int, int, int, int]]) -> None:
+        """Met en surbrillance les plages de cellules impactées par une formule."""
+        max_r = max(0, self._worksheet.row_count - 1)
+        max_c = max(0, self._worksheet.col_count - 1)
+        next_highlights: list[tuple[int, int, int, int, str, str]] = []
+        for idx, (r1, c1, r2, c2) in enumerate(ranges):
+            lo_r = max(0, min(r1, r2))
+            hi_r = min(max_r, max(r1, r2))
+            lo_c = max(0, min(c1, c2))
+            hi_c = min(max_c, max(c1, c2))
+            if lo_r > hi_r or lo_c > hi_c:
+                continue
+            bg_tint, border_color = _HIGHLIGHT_PALETTE[idx % len(_HIGHLIGHT_PALETTE)]
+            next_highlights.append((lo_r, lo_c, hi_r, hi_c, bg_tint, border_color))
+
+        if next_highlights == self._ref_highlights:
+            return
+
+        old_ranges = [(r1, c1, r2, c2) for r1, c1, r2, c2, _, _ in self._ref_highlights]
+        new_ranges = [(r1, c1, r2, c2) for r1, c1, r2, c2, _, _ in next_highlights]
+        self._ref_highlights = next_highlights
+
+        for r1, c1, r2, c2 in old_ranges + new_ranges:
+            self.dataChanged.emit(self.index(r1, c1), self.index(r2, c2))
+
+    def clear_reference_highlights(self) -> None:
+        """Supprime toute surbrillance de références sur la grille."""
+        if self._ref_highlights:
+            self.set_reference_highlights([])
+
+    def _highlight_bg_at(self, row: int, col: int) -> str | None:
+        for r1, c1, r2, c2, bg_tint, _border in self._ref_highlights:
+            if r1 <= row <= r2 and c1 <= col <= c2:
+                return bg_tint
+        return None
+
+    def _highlight_borders_at(self, row: int, col: int) -> list[dict[str, Any]] | None:
+        specs: list[dict[str, Any]] = []
+        for r1, c1, r2, c2, _bg, border_color in self._ref_highlights:
+            if r1 <= row <= r2 and c1 <= col <= c2:
+                sides: list[str] = []
+                if row == r1:
+                    sides.append("top")
+                if row == r2:
+                    sides.append("bottom")
+                if col == c1:
+                    sides.append("left")
+                if col == c2:
+                    sides.append("right")
+                if sides:
+                    specs.append({"color": border_color, "sides": tuple(sides)})
+        return specs or None
 
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:  # noqa: N802
         if parent.isValid():
@@ -149,7 +213,13 @@ class SpreadsheetModel(QAbstractTableModel):
             bg = cf_overrides.get("bg_color") or style.bg_color
             if bg:
                 return QBrush(QColor(bg))
+            hl_bg = self._highlight_bg_at(row, col)
+            if hl_bg:
+                return QBrush(QColor(hl_bg))
             return None
+
+        if role == HIGHLIGHT_ROLE:
+            return self._highlight_borders_at(row, col)
 
         if cell is None:
             if role == Qt.ItemDataRole.TextAlignmentRole:

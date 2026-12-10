@@ -587,3 +587,162 @@ def shift_formula_by_offset(
     pieces.append(src[last_pos:])
     return "=" + "".join(pieces)
 
+
+@dataclass(frozen=True, slots=True)
+class FormulaReferenceSpan:
+    """Plage ou cellule référencée dans une formule (index base 0)."""
+
+    sheet_name: str | None
+    r1: int
+    c1: int
+    r2: int
+    c2: int
+    label: str
+
+
+def _format_span_label(
+    sheet_name: str | None,
+    r1: int,
+    c1: int,
+    r2: int,
+    c2: int,
+) -> str:
+    start_lbl = f"{_col_to_letters(c1)}{r1 + 1}"
+    core = start_lbl if (r1 == r2 and c1 == c2) else f"{start_lbl}:{_col_to_letters(c2)}{r2 + 1}"
+    if sheet_name:
+        return f"{sheet_name}!{core}"
+    return core
+
+
+def _append_unique_span(
+    spans: list[FormulaReferenceSpan],
+    seen: set[tuple[str | None, int, int, int, int]],
+    sheet_name: str | None,
+    r1: int,
+    c1: int,
+    r2: int,
+    c2: int,
+) -> None:
+    lo_r, hi_r = min(r1, r2), max(r1, r2)
+    lo_c, hi_c = min(c1, c2), max(c1, c2)
+    key = (sheet_name, lo_r, lo_c, hi_r, hi_c)
+    if key in seen:
+        return
+    seen.add(key)
+    spans.append(
+        FormulaReferenceSpan(
+            sheet_name=sheet_name,
+            r1=lo_r,
+            c1=lo_c,
+            r2=hi_r,
+            c2=hi_c,
+            label=_format_span_label(sheet_name, lo_r, lo_c, hi_r, hi_c),
+        )
+    )
+
+
+def _walk_ast_refs(
+    node: ASTNode,
+    spans: list[FormulaReferenceSpan],
+    seen: set[tuple[str | None, int, int, int, int]],
+) -> None:
+    if isinstance(node, CellRefNode):
+        _append_unique_span(spans, seen, node.sheet_name, node.row, node.col, node.row, node.col)
+    elif isinstance(node, RangeNode):
+        sheet = node.sheet_name or node.start.sheet_name or node.end.sheet_name
+        _append_unique_span(
+            spans,
+            seen,
+            sheet,
+            node.start.row,
+            node.start.col,
+            node.end.row,
+            node.end.col,
+        )
+    elif isinstance(node, UnaryOpNode):
+        _walk_ast_refs(node.operand, spans, seen)
+    elif isinstance(node, BinaryOpNode):
+        _walk_ast_refs(node.left, spans, seen)
+        _walk_ast_refs(node.right, spans, seen)
+    elif isinstance(node, FunctionCallNode):
+        for arg in node.args:
+            _walk_ast_refs(arg, spans, seen)
+
+
+_PARTIAL_REF_RE = re.compile(
+    r"(?:(?:'([^']+)'|([A-Za-zÀ-ÖØ-öø-ÿ_][A-Za-zÀ-ÖØ-öø-ÿ0-9_]*))!)?"
+    r"(?<![A-Za-zÀ-ÖØ-öø-ÿ0-9_])(\$?[A-Za-z]{1,3}\$?[1-9]\d*)(?![A-Za-zÀ-ÖØ-öø-ÿ0-9_(])"
+    r"(?:\s*:\s*(?:(?:'[^']+'|[A-Za-zÀ-ÖØ-öø-ÿ_][A-Za-zÀ-ÖØ-öø-ÿ0-9_]*)!)?(\$?[A-Za-z]{1,3}\$?[1-9]\d*)(?![A-Za-zÀ-ÖØ-öø-ÿ0-9_(]))?"
+)
+
+
+def extract_formula_references(formula: str) -> list[FormulaReferenceSpan]:
+    """Extrait les cellules et plages référencées par une formule (même partielle).
+
+    Conserve l'ordre d'apparition sans doublon. Renvoie une liste vide si le texte
+    n'est pas une formule (ne commence pas par '=').
+    """
+    if not formula or not formula.strip().startswith("="):
+        return []
+
+    spans: list[FormulaReferenceSpan] = []
+    seen: set[tuple[str | None, int, int, int, int]] = set()
+
+    # 1. Passe AST complète si la formule est valide
+    try:
+        ast = parse_formula(formula)
+        _walk_ast_refs(ast, spans, seen)
+        return spans
+    except FormulaSyntaxError:
+        pass
+
+    # 2. Passe par jetons (gère les parenthèses non encore fermées lors de la saisie)
+    try:
+        tokens = tokenize(formula)
+        i = 0
+        n = len(tokens)
+        while i < n:
+            tok = tokens[i]
+            if tok.kind == TokenType.SHEET_PREFIX and i + 1 < n and tokens[i + 1].kind == TokenType.CELL_REF:
+                sheet = tok.value
+                start_ref = parse_cell_ref_token(tokens[i + 1].value, sheet_name=sheet)
+                i += 2
+                if i + 1 < n and tokens[i].kind == TokenType.COLON and tokens[i + 1].kind == TokenType.CELL_REF:
+                    end_ref = parse_cell_ref_token(tokens[i + 1].value, sheet_name=sheet)
+                    _append_unique_span(spans, seen, sheet, start_ref.row, start_ref.col, end_ref.row, end_ref.col)
+                    i += 2
+                else:
+                    _append_unique_span(spans, seen, sheet, start_ref.row, start_ref.col, start_ref.row, start_ref.col)
+                continue
+            if tok.kind == TokenType.CELL_REF:
+                start_ref = parse_cell_ref_token(tok.value)
+                i += 1
+                if i + 1 < n and tokens[i].kind == TokenType.COLON and tokens[i + 1].kind == TokenType.CELL_REF:
+                    end_ref = parse_cell_ref_token(tokens[i + 1].value)
+                    _append_unique_span(spans, seen, None, start_ref.row, start_ref.col, end_ref.row, end_ref.col)
+                    i += 2
+                else:
+                    _append_unique_span(spans, seen, None, start_ref.row, start_ref.col, start_ref.row, start_ref.col)
+                continue
+            i += 1
+        return spans
+    except FormulaSyntaxError:
+        pass
+
+    # 3. Secours regex si chaîne non fermée ou opérateur en cours de frappe
+    stripped = re.sub(r'"(?:""|[^"])*"?', '""', formula.strip()[1:])
+    for match in _PARTIAL_REF_RE.finditer(stripped):
+        quoted_sheet, plain_sheet, start_tok, end_tok = match.groups()
+        sheet = quoted_sheet or plain_sheet or None
+        try:
+            start_ref = parse_cell_ref_token(start_tok, sheet_name=sheet)
+            if end_tok:
+                end_ref = parse_cell_ref_token(end_tok, sheet_name=sheet)
+                _append_unique_span(spans, seen, sheet, start_ref.row, start_ref.col, end_ref.row, end_ref.col)
+            else:
+                _append_unique_span(spans, seen, sheet, start_ref.row, start_ref.col, start_ref.row, start_ref.col)
+        except FormulaSyntaxError:
+            continue
+    return spans
+
+

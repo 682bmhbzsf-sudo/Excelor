@@ -17,7 +17,10 @@ from mini_excel.core.formula_engine import (
     analyze_formula_cursor,
     create_default_registry,
 )
-from mini_excel.core.formula_parser import shift_formula_references
+from mini_excel.core.formula_parser import (
+    extract_formula_references,
+    shift_formula_references,
+)
 from mini_excel.core.workbook import Workbook
 from mini_excel.fileio.native_format import load_workbook, save_workbook
 
@@ -255,6 +258,44 @@ class TestFunctionCatalogAndCursorHelper(unittest.TestCase):
         assert nested["active_doc"] is not None
         self.assertEqual(nested["active_doc"].name, "SOMME")
         self.assertEqual(nested["arg_index"], 0)
+
+
+class TestFormulaReferenceExtraction(unittest.TestCase):
+    def test_extract_single_and_range_references(self) -> None:
+        spans = extract_formula_references("=ARRONDI(B2*1,2; 2)")
+        self.assertEqual(len(spans), 1)
+        self.assertEqual(spans[0].label, "B2")
+        self.assertEqual((spans[0].r1, spans[0].c1, spans[0].r2, spans[0].c2), (1, 1, 1, 1))
+
+        sum_if = extract_formula_references('=SOMME.SI(A2:A20; "Paris"; B2:B20)')
+        self.assertEqual([s.label for s in sum_if], ["A2:A20", "B2:B20"])
+        self.assertEqual((sum_if[0].r1, sum_if[0].c1, sum_if[0].r2, sum_if[0].c2), (1, 0, 19, 0))
+        self.assertEqual((sum_if[1].r1, sum_if[1].c1, sum_if[1].r2, sum_if[1].c2), (1, 1, 19, 1))
+
+    def test_deduplication_cross_sheet_and_non_formula(self) -> None:
+        self.assertEqual(extract_formula_references("Bonjour"), [])
+        self.assertEqual(extract_formula_references("=AUJOURDHUI()"), [])
+
+        dup = extract_formula_references("=SI(A1>0; A1*2; B3+Feuille2!C4:D5)")
+        self.assertEqual([s.label for s in dup], ["A1", "B3", "Feuille2!C4:D5"])
+        self.assertIsNone(dup[0].sheet_name)
+        self.assertEqual(dup[2].sheet_name, "Feuille2")
+
+    def test_partial_formula_during_typing(self) -> None:
+        partial_paren = extract_formula_references("=SOMME(B2:B10; C1")
+        self.assertEqual([s.label for s in partial_paren], ["B2:B10", "C1"])
+
+        partial_quote = extract_formula_references('=SI(A2="Paris; B2:B5')
+        self.assertEqual([s.label for s in partial_quote], ["A2"])
+
+    def test_all_catalog_examples_extract_cleanly(self) -> None:
+        reg = create_default_registry()
+        for doc in reg.list_docs():
+            spans = extract_formula_references(doc.example)
+            if doc.name == "AUJOURDHUI":
+                self.assertEqual(spans, [])
+            else:
+                self.assertGreater(len(spans), 0, msg=f"Exemple sans référence pour {doc.name}")
 
 
 if __name__ == "__main__":

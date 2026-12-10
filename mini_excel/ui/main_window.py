@@ -41,6 +41,7 @@ from mini_excel.core.data_tools import (
     remove_duplicate_rows,
     sort_worksheet_rows,
 )
+from mini_excel.core.formula_parser import extract_formula_references
 from mini_excel.core.history import HistoryManager
 from mini_excel.core.style import CellStyle
 from mini_excel.core.workbook import Workbook, cell_ref, col_index_to_letter
@@ -632,6 +633,9 @@ class MainWindow(QMainWindow):
         self.formula_bar.commitRequested.connect(self._on_formula_bar_commit)
         self.formula_bar.cancelRequested.connect(lambda: self.view.setFocus())
         self.formula_bar.browseFunctionsRequested.connect(self._open_function_browser)
+        self.formula_bar.formulaReferencesChanged.connect(
+            self._highlight_formula_references
+        )
 
         self.sheet_tabs.sheetSelected.connect(self._select_sheet)
         self.sheet_tabs.addSheetRequested.connect(self._add_sheet)
@@ -734,7 +738,22 @@ class MainWindow(QMainWindow):
         if not idx.isValid():
             idx = self.model.index(0, 0)
         self.model.setData(idx, text, Qt.ItemDataRole.EditRole)
+        self._on_active_cell_changed(idx.row(), idx.column())
         self.view.setFocus()
+
+    def _highlight_formula_references(self, formula_text: str) -> None:
+        """Met en surbrillance sur la grille les cellules référencées par une formule."""
+        if not formula_text or not formula_text.strip().startswith("="):
+            self.model.clear_reference_highlights()
+            return
+        active_name = self.workbook.active_sheet.name.lower()
+        spans = extract_formula_references(formula_text)
+        ranges = [
+            (span.r1, span.c1, span.r2, span.c2)
+            for span in spans
+            if span.sheet_name is None or span.sheet_name.lower() == active_name
+        ]
+        self.model.set_reference_highlights(ranges)
 
     # ------------------------------------------------------------------
     # Actions de mise en forme (Étape 3)
@@ -1692,7 +1711,21 @@ class MainWindow(QMainWindow):
 
     def _open_function_browser(self, initial_query: str = "") -> None:
         registry = self.workbook.calculation_engine.formula_engine.registry
-        dlg = FunctionBrowserDialog(registry=registry, initial_query=initial_query, parent=self)
+        idx = self.view.currentIndex()
+        if idx.isValid():
+            r, c = idx.row(), idx.column()
+        else:
+            r, c = self.workbook.active_sheet.active_cell
+            idx = self.model.index(r, c)
+        target_ref = cell_ref(r, c)
+
+        dlg = FunctionBrowserDialog(
+            registry=registry,
+            initial_query=initial_query,
+            target_cell_ref=target_ref,
+            target_coord=(r, c),
+            parent=self,
+        )
         if dlg.exec() != dlg.DialogCode.Accepted:
             return
         chosen = dlg.chosen_action()
@@ -1703,6 +1736,20 @@ class MainWindow(QMainWindow):
             self.formula_bar.insert_function_call(payload)
         elif mode == "example":
             self.formula_bar.insert_example(payload)
+        elif mode == "copy_example":
+            self.view.setCurrentIndex(idx)
+            self.model.setData(idx, payload, Qt.ItemDataRole.EditRole)
+            self._on_active_cell_changed(r, c)
+            self._highlight_formula_references(payload)
+            self.chart_panel.refresh()
+            self.view.scrollTo(idx)
+            self.view.setFocus()
+            spans = extract_formula_references(payload)
+            refs_txt = ", ".join(s.label for s in spans) if spans else "aucune"
+            self.statusBar().showMessage(
+                f"Exemple copié dans {target_ref} — cellules impactées surlignées : {refs_txt}",
+                6000,
+            )
 
     def _show_step_status(self) -> None:
         QMessageBox.information(

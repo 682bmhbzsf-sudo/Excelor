@@ -31,7 +31,13 @@ from .formula_engine import (
     FunctionRegistry,
     analyze_formula_cursor,
 )
-from .formula_parser import FormulaSyntaxError, parse_formula, shift_formula_by_offset
+from .formula_parser import (
+    FormulaReferenceSpan,
+    FormulaSyntaxError,
+    extract_formula_references,
+    parse_formula,
+    shift_formula_by_offset,
+)
 from .history import HistoryManager
 from .style import BUILTIN_NUMBER_FORMATS, CellStyle, format_cell_value
 from .workbook import Workbook, cell_ref, col_index_to_letter, letter_to_col_index
@@ -47,6 +53,7 @@ __all__ = [
     "ConditionalRule",
     "FormulaEngine",
     "FormulaError",
+    "FormulaReferenceSpan",
     "FormulaSyntaxError",
     "FunctionDoc",
     "FunctionRegistry",
@@ -64,6 +71,7 @@ __all__ = [
     "cut_range",
     "distinct_column_values",
     "evaluate_conditional_overrides",
+    "extract_formula_references",
     "find_cells",
     "format_cell_value",
     "letter_to_col_index",

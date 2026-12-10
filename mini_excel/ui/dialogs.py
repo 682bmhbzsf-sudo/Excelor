@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPushButton,
     QSpinBox,
     QSplitter,
@@ -38,7 +39,11 @@ from mini_excel.core.formula_engine import (
     FunctionRegistry,
     create_default_registry,
 )
-from mini_excel.core.formula_parser import FormulaSyntaxError, parse_cell_ref_token
+from mini_excel.core.formula_parser import (
+    FormulaSyntaxError,
+    extract_formula_references,
+    parse_cell_ref_token,
+)
 from mini_excel.core.style import BUILTIN_NUMBER_FORMATS, CellStyle, format_cell_value
 from mini_excel.core.workbook import cell_ref
 from mini_excel.fileio.csv_handler import CsvOptions
@@ -600,8 +605,6 @@ class FilterDialog(QDialog):
 class FindDialog(QDialog):
     """Dialogue de recherche dans la feuille ou le classeur."""
 
-    findNextRequested = None  # géré via callback direct
-
     def __init__(self, on_find_callback: Any, parent: Any = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Rechercher")
@@ -904,12 +907,16 @@ class FunctionBrowserDialog(QDialog):
         self,
         registry: FunctionRegistry | None = None,
         initial_query: str = "",
+        target_cell_ref: str = "A1",
+        target_coord: tuple[int, int] = (0, 0),
         parent: Any = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Catalogue des fonctions (fx)")
         self.resize(780, 500)
         self._registry = registry or create_default_registry()
+        self._target_cell_ref = target_cell_ref
+        self._target_coord = target_coord
         self._chosen_action: tuple[str, str] | None = None
 
         layout = QVBoxLayout(self)
@@ -979,15 +986,42 @@ class FunctionBrowserDialog(QDialog):
         self.details_label.setWordWrap(True)
         self.details_label.setStyleSheet("color: #334155;")
 
-        lbl_ex = QLabel("Exemple :")
-        lbl_ex.setStyleSheet("font-weight: 600; color: #0f172a;")
-        self.example_label = QLabel("")
-        self.example_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.example_label.setWordWrap(True)
-        self.example_label.setStyleSheet(
-            "background-color: #ecfdf5; border: 1px solid #a7f3d0; "
-            "border-radius: 4px; padding: 8px; font-family: monospace; color: #065f46;"
+        lbl_ex = QLabel(
+            f"Exemple (cliquez pour copier dans {self._target_cell_ref}) :"
         )
+        lbl_ex.setStyleSheet("font-weight: 600; color: #0f172a;")
+        self.example_button = QPushButton("")
+        self.example_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.example_button.setToolTip(
+            f"Cliquer pour copier cet exemple directement dans {self._target_cell_ref} "
+            "et mettre en surbrillance les cellules impactées"
+        )
+        self.example_button.setStyleSheet(
+            """
+            QPushButton {
+                background-color: #ecfdf5;
+                border: 1px solid #a7f3d0;
+                border-radius: 4px;
+                padding: 8px 10px;
+                font-family: monospace;
+                color: #065f46;
+                text-align: left;
+            }
+            QPushButton:hover {
+                background-color: #d1fae5;
+                border-color: #34d399;
+            }
+            QPushButton:pressed {
+                background-color: #a7f3d0;
+            }
+            QPushButton:disabled {
+                color: #94a3b8;
+                background-color: #f8fafc;
+                border-color: #e2e8f0;
+            }
+            """
+        )
+        self.example_button.clicked.connect(self._on_example_clicked)
 
         hint_note = QLabel(
             "Astuce : séparez les arguments par « ; » et les plages par « : » (ex. B2:B10)."
@@ -1003,7 +1037,7 @@ class FunctionBrowserDialog(QDialog):
         detail_layout.addWidget(self.summary_label)
         detail_layout.addWidget(self.details_label)
         detail_layout.addWidget(lbl_ex)
-        detail_layout.addWidget(self.example_label)
+        detail_layout.addWidget(self.example_button)
         detail_layout.addStretch(1)
         detail_layout.addWidget(hint_note)
 
@@ -1017,8 +1051,8 @@ class FunctionBrowserDialog(QDialog):
         self.btn_insert.setDefault(True)
         self.btn_insert.clicked.connect(self._insert_template)
 
-        self.btn_example = QPushButton("Insérer l'exemple")
-        self.btn_example.clicked.connect(self._insert_example)
+        self.btn_example = QPushButton(f"Copier l'exemple dans {self._target_cell_ref}")
+        self.btn_example.clicked.connect(self._on_example_clicked)
 
         btn_close = QPushButton("Fermer")
         btn_close.clicked.connect(self.reject)
@@ -1059,13 +1093,14 @@ class FunctionBrowserDialog(QDialog):
         has_doc = doc is not None
         self.btn_insert.setEnabled(has_doc)
         self.btn_example.setEnabled(has_doc)
+        self.example_button.setEnabled(has_doc)
         if doc is None:
             self.title_label.setText("Aucune fonction correspondante")
             self.meta_label.setText("")
             self.signature_label.setText("-")
             self.summary_label.setText("Essayez un autre mot-clé ou sélectionnez « Toutes les catégories ».")
             self.details_label.setText("")
-            self.example_label.setText("-")
+            self.example_button.setText("-")
             return
 
         self.title_label.setText(doc.name)
@@ -1074,7 +1109,7 @@ class FunctionBrowserDialog(QDialog):
         self.signature_label.setText(doc.signature)
         self.summary_label.setText(doc.summary)
         self.details_label.setText(doc.details)
-        self.example_label.setText(doc.example)
+        self.example_button.setText(doc.example)
 
     def _current_doc(self) -> FunctionDoc | None:
         item = self.func_list.currentItem()
@@ -1087,12 +1122,57 @@ class FunctionBrowserDialog(QDialog):
         self._chosen_action = ("template", doc.name)
         self.accept()
 
-    def _insert_example(self) -> None:
+    def _on_example_clicked(self) -> None:
         doc = self._current_doc()
         if doc is None:
             return
-        self._chosen_action = ("example", doc.example)
-        self.accept()
+
+        spans = extract_formula_references(doc.example)
+        refs_summary = (
+            ", ".join(s.label for s in spans)
+            if spans
+            else "aucune cellule référencée"
+        )
+        tr, tc = self._target_coord
+        overlaps = any(
+            s.sheet_name is None and s.r1 <= tr <= s.r2 and s.c1 <= tc <= s.c2
+            for s in spans
+        )
+
+        body = (
+            f"Copier l'exemple « {doc.example} » directement dans la cellule "
+            f"{self._target_cell_ref} ?\n\n"
+            f"Cellules impactées (mises en surbrillance) : {refs_summary}"
+        )
+        if overlaps:
+            body += (
+                f"\n\nAttention : la cellule cible {self._target_cell_ref} fait partie "
+                "des cellules référencées (référence circulaire possible)."
+            )
+
+        msg = QMessageBox(self)
+        msg.setIcon(QMessageBox.Icon.Question)
+        msg.setWindowTitle("Copier l'exemple dans la feuille")
+        msg.setText(body)
+        btn_copy = msg.addButton(
+            f"Copier dans {self._target_cell_ref}",
+            QMessageBox.ButtonRole.AcceptRole,
+        )
+        btn_bar = msg.addButton(
+            "Mettre dans la barre de formule",
+            QMessageBox.ButtonRole.ActionRole,
+        )
+        msg.addButton("Annuler", QMessageBox.ButtonRole.RejectRole)
+        msg.setDefaultButton(btn_copy)
+        msg.exec()
+
+        clicked = msg.clickedButton()
+        if clicked is btn_copy:
+            self._chosen_action = ("copy_example", doc.example)
+            self.accept()
+        elif clicked is btn_bar:
+            self._chosen_action = ("example", doc.example)
+            self.accept()
 
     def chosen_action(self) -> tuple[str, str] | None:
         return self._chosen_action

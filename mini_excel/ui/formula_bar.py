@@ -108,6 +108,7 @@ class FormulaBar(QWidget):
     commitRequested = Signal(str)
     cancelRequested = Signal()
     browseFunctionsRequested = Signal(str)
+    formulaReferencesChanged = Signal(str)
 
     def __init__(
         self,
@@ -276,6 +277,7 @@ class FormulaBar(QWidget):
                 self._hide_popup()
                 if not self.formula_input.text().startswith("="):
                     self.hint_label.setVisible(False)
+                    self.formulaReferencesChanged.emit("")
         return super().eventFilter(watched, event)
 
     def _on_fx_clicked(self) -> None:
@@ -296,6 +298,7 @@ class FormulaBar(QWidget):
         text = self.formula_input.text()
         pos = self.formula_input.cursorPosition()
         info = analyze_formula_cursor(text, pos, self._registry)
+        self.formulaReferencesChanged.emit(text if info["is_formula"] else "")
 
         if not info["is_formula"]:
             self.hint_label.setVisible(False)
