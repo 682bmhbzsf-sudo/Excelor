@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from .cell import Cell
+from .cell import Cell, CellDataType
+from .formula_parser import shift_formula_references
 
 
 class Worksheet:
@@ -110,6 +111,59 @@ class Worksheet:
                 changed = True
         return changed
 
+    def _get_or_create_cell(self, row: int, col: int) -> Cell:
+        self.ensure_capacity(row, col)
+        existing = self.cells.get((row, col))
+        if existing is None:
+            existing = Cell()
+            self.cells[(row, col)] = existing
+        return existing
+
+    def update_cell_style(self, row: int, col: int, **kwargs: Any) -> None:
+        """Met à jour des propriétés de style sur une cellule (même vide)."""
+        from .style import CellStyle
+
+        cell = self._get_or_create_cell(row, col)
+        style_obj = CellStyle.from_dict(cell.style)
+        for key, value in kwargs.items():
+            if hasattr(style_obj, key):
+                setattr(style_obj, key, value)
+        cell.style = style_obj.to_dict()
+        if cell.is_empty():
+            self.cells.pop((row, col), None)
+
+    def set_cell_borders(
+        self,
+        row: int,
+        col: int,
+        borders: dict[str, dict[str, str]],
+    ) -> None:
+        """Définit les bordures d'une cellule."""
+        self.update_cell_style(row, col, borders=borders)
+
+    def set_cell_number_format(self, row: int, col: int, number_format: str | None) -> None:
+        """Définit le format numérique/monétaire/date d'une cellule."""
+        cell = self._get_or_create_cell(row, col)
+        cell.number_format = None if number_format in (None, "", "general") else number_format
+        if cell.is_empty():
+            self.cells.pop((row, col), None)
+
+    def clear_formatting(self, coords: list[tuple[int, int]]) -> bool:
+        """Supprime uniquement la mise en forme et le format numérique des cellules."""
+        changed = False
+        for row, col in coords:
+            self._validate_coords(row, col)
+            cell = self.cells.get((row, col))
+            if cell is None:
+                continue
+            if cell.style or cell.number_format is not None:
+                cell.style = {}
+                cell.number_format = None
+                changed = True
+                if cell.is_empty():
+                    del self.cells[(row, col)]
+        return changed
+
     def insert_row(self, row_idx: int) -> None:
         """Insère une ligne vide à row_idx et décale les lignes suivantes vers le bas."""
         if row_idx < 0:
@@ -118,6 +172,8 @@ class Worksheet:
         new_cells: dict[tuple[int, int], Cell] = {}
         for (r, c), cell in self.cells.items():
             new_r = r + 1 if r >= row_idx else r
+            if cell.data_type == CellDataType.FORMULA and isinstance(cell.raw_value, str):
+                cell.raw_value = shift_formula_references(cell.raw_value, "row", row_idx, 1)
             new_cells[(new_r, c)] = cell
         self.cells = new_cells
 
@@ -138,6 +194,8 @@ class Worksheet:
             if r == row_idx:
                 continue
             new_r = r - 1 if r > row_idx else r
+            if cell.data_type == CellDataType.FORMULA and isinstance(cell.raw_value, str):
+                cell.raw_value = shift_formula_references(cell.raw_value, "row", row_idx, -1)
             new_cells[(new_r, c)] = cell
         self.cells = new_cells
 
@@ -162,6 +220,8 @@ class Worksheet:
         new_cells: dict[tuple[int, int], Cell] = {}
         for (r, c), cell in self.cells.items():
             new_c = c + 1 if c >= col_idx else c
+            if cell.data_type == CellDataType.FORMULA and isinstance(cell.raw_value, str):
+                cell.raw_value = shift_formula_references(cell.raw_value, "col", col_idx, 1)
             new_cells[(r, new_c)] = cell
         self.cells = new_cells
 
@@ -182,6 +242,8 @@ class Worksheet:
             if c == col_idx:
                 continue
             new_c = c - 1 if c > col_idx else c
+            if cell.data_type == CellDataType.FORMULA and isinstance(cell.raw_value, str):
+                cell.raw_value = shift_formula_references(cell.raw_value, "col", col_idx, -1)
             new_cells[(r, new_c)] = cell
         self.cells = new_cells
 

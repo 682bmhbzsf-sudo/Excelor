@@ -1,4 +1,4 @@
-"""Modèle de cellule et détection de type pour Mini-Excel."""
+"""Modèle de cellule, détection de type et représentation des erreurs de formule."""
 
 from __future__ import annotations
 
@@ -20,7 +20,18 @@ class CellDataType(str, Enum):
     FORMULA = "formula"
 
 
-CellScalar = int | float | str | bool | date | None
+@dataclass(frozen=True, slots=True)
+class FormulaError:
+    """Représente une erreur d'évaluation de formule (sans exception fatale)."""
+
+    code: str
+    message: str
+
+    def __str__(self) -> str:
+        return self.code
+
+
+CellScalar = int | float | str | bool | date | FormulaError | None
 
 _INT_RE = re.compile(r"^[+-]?\d+$")
 _FLOAT_DOT_RE = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+|\d+(?:[eE][+-]?\d+)|\d+\.\d+[eE][+-]?\d+)$")
@@ -30,13 +41,12 @@ _FR_DATE_RE = re.compile(r"^(\d{2})/(\d{2})/(\d{4})$")
 
 
 def parse_input_value(raw_input: Any) -> tuple[CellScalar, CellDataType]:
-    """Convertit une saisie brute en valeur typée et type de cellule.
-
-    En étape 1, les formules commençant par '=' sont conservées en tant que
-    chaîne brute avec le type FORMULA sans évaluation (moteur prévu à l'étape 2).
-    """
+    """Convertit une saisie brute en valeur typée et type de cellule."""
     if raw_input is None:
         return None, CellDataType.EMPTY
+
+    if isinstance(raw_input, FormulaError):
+        return raw_input, CellDataType.FORMULA
 
     if isinstance(raw_input, bool):
         return raw_input, CellDataType.BOOLEAN
@@ -95,6 +105,25 @@ def parse_input_value(raw_input: Any) -> tuple[CellScalar, CellDataType]:
     return text, CellDataType.TEXT
 
 
+def format_scalar_value(value: CellScalar) -> str:
+    """Formate une valeur scalaire (littérale ou calculée) pour l'affichage."""
+    if value is None:
+        return ""
+    if isinstance(value, FormulaError):
+        return value.code
+    if isinstance(value, bool):
+        return "VRAI" if value else "FAUX"
+    if isinstance(value, datetime):
+        return value.date().strftime("%d/%m/%Y")
+    if isinstance(value, date):
+        return value.strftime("%d/%m/%Y")
+    if isinstance(value, float):
+        if value.is_integer():
+            return str(int(value))
+        return f"{value:g}"
+    return str(value)
+
+
 @dataclass(slots=True)
 class Cell:
     """Représente une cellule dans une feuille de calcul."""
@@ -124,29 +153,31 @@ class Cell:
             and self.number_format is None
         )
 
+    def is_formula(self) -> bool:
+        """Indique si la cellule contient une formule."""
+        return self.data_type == CellDataType.FORMULA
+
+    def error_message(self) -> str | None:
+        """Retourne le message d'erreur si la valeur calculée est une FormulaError."""
+        if isinstance(self.value, FormulaError):
+            return self.value.message
+        return None
+
     def display_text(self) -> str:
         """Texte affiché dans la grille du tableur."""
         if self.data_type == CellDataType.EMPTY or self.value is None:
             return ""
-        if self.data_type == CellDataType.BOOLEAN:
-            return "VRAI" if self.value else "FAUX"
-        if self.data_type == CellDataType.DATE and isinstance(self.value, date):
-            return self.value.strftime("%d/%m/%Y")
-        if self.data_type == CellDataType.NUMBER and isinstance(self.value, float):
-            if self.value.is_integer():
-                return str(int(self.value))
-            return f"{self.value:g}"
-        return str(self.value)
+        from mini_excel.core.style import format_cell_value
+
+        return format_cell_value(self.value, self.number_format)
 
     def edit_text(self) -> str:
         """Texte brut affiché lors de l'édition et dans la barre de formule."""
         if self.data_type == CellDataType.EMPTY or self.raw_value is None:
             return ""
-        if self.data_type == CellDataType.BOOLEAN:
-            return "VRAI" if self.raw_value else "FAUX"
-        if self.data_type == CellDataType.DATE and isinstance(self.raw_value, date):
-            return self.raw_value.strftime("%d/%m/%Y")
-        return str(self.raw_value)
+        if self.data_type == CellDataType.FORMULA:
+            return str(self.raw_value)
+        return format_scalar_value(self.raw_value)
 
     def clone(self) -> Cell:
         """Retourne une copie indépendante de la cellule."""
@@ -163,6 +194,8 @@ class Cell:
         serialized_raw: Any = self.raw_value
         if isinstance(self.raw_value, date):
             serialized_raw = self.raw_value.isoformat()
+        elif isinstance(self.raw_value, FormulaError):
+            serialized_raw = self.raw_value.code
         data: dict[str, Any] = {
             "raw_value": serialized_raw,
             "data_type": self.data_type.value,

@@ -9,6 +9,7 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableView
 
 from mini_excel.core.worksheet import Worksheet
+from mini_excel.ui.cell_delegate import CellBorderDelegate
 from mini_excel.ui.spreadsheet_model import SpreadsheetModel
 
 
@@ -23,6 +24,7 @@ class SpreadsheetView(QTableView):
         self._syncing_headers = False
 
         self.setModel(model)
+        self.setItemDelegate(CellBorderDelegate(self))
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
         self.setEditTriggers(
@@ -119,6 +121,21 @@ class SpreadsheetView(QTableView):
         current = self.currentIndex()
         if current.isValid():
             self.edit(current)
+
+    def selected_coords(self) -> list[tuple[int, int]]:
+        """Retourne la liste dédupliquée des coordonnées (row, col) sélectionnées."""
+        if self.selectionModel() is not None:
+            indexes = self.selectionModel().selectedIndexes()
+            if indexes:
+                seen: dict[tuple[int, int], None] = {}
+                for idx in indexes:
+                    if idx.isValid():
+                        seen[(idx.row(), idx.column())] = None
+                return list(seen.keys())
+        current = self.currentIndex()
+        if current.isValid():
+            return [(current.row(), current.column())]
+        return []
 
     def clear_selection(self) -> bool:
         """Efface le contenu des cellules sélectionnées."""

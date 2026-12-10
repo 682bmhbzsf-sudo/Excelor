@@ -1,9 +1,11 @@
-"""Modèle de classeur (Workbook) et utilitaires de coordonnées."""
+"""Modèle de classeur (Workbook), coordonnées et intégration du moteur de calcul."""
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
+from .calculation import CalculationEngine, CellCoord
 from .worksheet import Worksheet
 
 
@@ -45,6 +47,7 @@ class Workbook:
         self.active_sheet_index: int = 0
         self.file_path: Path | None = None
         self.modified: bool = False
+        self.calculation_engine = CalculationEngine(self)
 
     @property
     def active_sheet(self) -> Worksheet:
@@ -57,6 +60,125 @@ class Workbook:
             raise IndexError(f"Indice de feuille invalide : {index}")
         self.active_sheet_index = index
         return self.sheets[index]
+
+    def set_cell_input(
+        self,
+        row: int,
+        col: int,
+        raw_input: Any,
+        sheet_index: int | None = None,
+    ) -> list[CellCoord]:
+        """Met à jour une cellule et recalcule uniquement ses dépendants."""
+        target_sheet = (
+            self.active_sheet if sheet_index is None else self.sheets[sheet_index]
+        )
+        target_sheet.set_cell_input(row, col, raw_input)
+        self.modified = True
+        return self.calculation_engine.recalculate_from([(target_sheet.name, row, col)])
+
+    def clear_cells(
+        self,
+        coords: list[tuple[int, int]],
+        sheet_index: int | None = None,
+    ) -> list[CellCoord]:
+        """Efface un ensemble de cellules et recalcule les formules impactées."""
+        target_sheet = (
+            self.active_sheet if sheet_index is None else self.sheets[sheet_index]
+        )
+        if not target_sheet.clear_cells(coords):
+            return []
+        self.modified = True
+        return self.calculation_engine.recalculate_from(
+            [(target_sheet.name, r, c) for r, c in coords]
+        )
+
+    def recalculate_all(self) -> list[CellCoord]:
+        """Reconstruit le graphe et recalcule toutes les formules du classeur."""
+        return self.calculation_engine.rebuild_and_recalculate_all()
+
+    def apply_style(
+        self,
+        coords: list[tuple[int, int]],
+        sheet_index: int | None = None,
+        **style_updates: Any,
+    ) -> None:
+        """Applique des attributs de style à une sélection de cellules."""
+        if not coords:
+            return
+        target = self.active_sheet if sheet_index is None else self.sheets[sheet_index]
+        for row, col in coords:
+            target.update_cell_style(row, col, **style_updates)
+        self.modified = True
+
+    def apply_number_format(
+        self,
+        coords: list[tuple[int, int]],
+        number_format: str | None,
+        sheet_index: int | None = None,
+    ) -> None:
+        """Applique un format numérique/date/monétaire à une sélection."""
+        if not coords:
+            return
+        target = self.active_sheet if sheet_index is None else self.sheets[sheet_index]
+        for row, col in coords:
+            target.set_cell_number_format(row, col, number_format)
+        self.modified = True
+
+    def apply_border_preset(
+        self,
+        coords: list[tuple[int, int]],
+        preset: str,
+        color: str = "#1e293b",
+        line_style: str = "thin",
+        sheet_index: int | None = None,
+    ) -> None:
+        """Applique un préréglage de bordures ('all', 'outline', 'bottom', 'none')."""
+        if not coords:
+            return
+        target = self.active_sheet if sheet_index is None else self.sheets[sheet_index]
+        spec = {"style": line_style, "color": color}
+        min_r = min(r for r, _ in coords)
+        max_r = max(r for r, _ in coords)
+        min_c = min(c for _, c in coords)
+        max_c = max(c for _, c in coords)
+
+        for r, c in coords:
+            existing = target.get_cell(r, c)
+            borders = dict(existing.style.get("borders", {})) if existing else {}
+            if preset == "none":
+                borders = {}
+            elif preset == "all":
+                borders = {
+                    "top": dict(spec),
+                    "bottom": dict(spec),
+                    "left": dict(spec),
+                    "right": dict(spec),
+                }
+            elif preset == "bottom":
+                borders["bottom"] = dict(spec)
+            elif preset == "outline":
+                if r == min_r:
+                    borders["top"] = dict(spec)
+                if r == max_r:
+                    borders["bottom"] = dict(spec)
+                if c == min_c:
+                    borders["left"] = dict(spec)
+                if c == max_c:
+                    borders["right"] = dict(spec)
+            target.set_cell_borders(r, c, borders)
+        self.modified = True
+
+    def clear_formatting(
+        self,
+        coords: list[tuple[int, int]],
+        sheet_index: int | None = None,
+    ) -> bool:
+        """Efface la mise en forme des cellules sélectionnées."""
+        target = self.active_sheet if sheet_index is None else self.sheets[sheet_index]
+        changed = target.clear_formatting(coords)
+        if changed:
+            self.modified = True
+        return changed
 
     def _generate_unique_sheet_name(self, base: str = "Feuille") -> str:
         existing = {s.name.casefold() for s in self.sheets}
@@ -83,6 +205,7 @@ class Workbook:
         if activate:
             self.active_sheet_index = len(self.sheets) - 1
         self.modified = True
+        self.recalculate_all()
         return sheet
 
     def rename_sheet(self, index: int, new_name: str) -> None:
@@ -98,6 +221,7 @@ class Workbook:
         if self.sheets[index].name != clean:
             self.sheets[index].name = clean
             self.modified = True
+            self.recalculate_all()
 
     def duplicate_sheet(self, index: int) -> Worksheet:
         """Duplique la feuille à l'indice donné et l'insère juste après."""
@@ -116,6 +240,7 @@ class Workbook:
         self.sheets.insert(insert_pos, copied)
         self.active_sheet_index = insert_pos
         self.modified = True
+        self.recalculate_all()
         return copied
 
     def remove_sheet(self, index: int) -> None:
@@ -131,6 +256,7 @@ class Workbook:
         elif index < self.active_sheet_index:
             self.active_sheet_index -= 1
         self.modified = True
+        self.recalculate_all()
 
     def move_sheet(self, from_index: int, to_index: int) -> None:
         """Déplace une feuille d'une position à une autre."""

@@ -6,26 +6,45 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QColor, QFont, QKeySequence
 from PySide6.QtWidgets import (
+    QColorDialog,
     QFileDialog,
     QInputDialog,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QToolBar,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from mini_excel.core.cell import CellDataType
+from mini_excel.core.cell import CellDataType, FormulaError
+from mini_excel.core.style import CellStyle
 from mini_excel.core.workbook import Workbook, cell_ref
+from mini_excel.fileio.csv_handler import (
+    CsvFormatError,
+    export_sheet_to_csv,
+    import_csv_to_workbook,
+)
+from mini_excel.fileio.export_xlsx import export_workbook_to_xlsx
+from mini_excel.fileio.import_xlsx import import_xlsx_to_workbook
 from mini_excel.fileio.native_format import (
     NATIVE_EXTENSION,
     NativeFormatError,
     load_workbook,
     save_workbook,
 )
+from mini_excel.fileio.pdf_export import (
+    PrintSettings,
+    export_sheet_to_pdf,
+    preview_sheet_print,
+    print_sheet_dialog,
+)
+from mini_excel.fileio.xlsx_helpers import XlsxFormatError
+from mini_excel.ui.dialogs import CsvOptionsDialog, FormatCellsDialog, PrintSettingsDialog
 from mini_excel.ui.formula_bar import FormulaBar
 from mini_excel.ui.sheet_tabs import SheetTabBar
 from mini_excel.ui.spreadsheet_model import SpreadsheetModel
@@ -37,7 +56,7 @@ _DATA_TYPE_LABELS: dict[CellDataType, str] = {
     CellDataType.TEXT: "Texte",
     CellDataType.BOOLEAN: "Booléen",
     CellDataType.DATE: "Date",
-    CellDataType.FORMULA: "Formule brute (moteur à l'étape 2)",
+    CellDataType.FORMULA: "Formule",
 }
 
 
@@ -47,8 +66,10 @@ class MainWindow(QMainWindow):
     def __init__(self, initial_file: Path | None = None) -> None:
         super().__init__()
         self.workbook = Workbook()
+        self._syncing_format_actions = False
+        self._print_settings = PrintSettings()
 
-        self.model = SpreadsheetModel(self.workbook.active_sheet, self)
+        self.model = SpreadsheetModel(self.workbook, self)
         self.view = SpreadsheetView(self.model, self)
         self.formula_bar = FormulaBar(self)
         self.sheet_tabs = SheetTabBar(self)
@@ -67,7 +88,7 @@ class MainWindow(QMainWindow):
             self._sync_after_workbook_change()
 
     def _setup_ui(self) -> None:
-        self.resize(1200, 760)
+        self.resize(1240, 780)
         central = QWidget(self)
         layout = QVBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -88,7 +109,7 @@ class MainWindow(QMainWindow):
             QToolBar {
                 background-color: #f1f5f9;
                 border-bottom: 1px solid #cbd5e1;
-                spacing: 4px;
+                spacing: 3px;
                 padding: 3px 6px;
             }
             QTableView {
@@ -148,8 +169,42 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.action_save_as)
 
         file_menu.addSeparator()
-        self._add_planned_action(file_menu, "Importer XLSX / CSV", "Étape 4")
-        self._add_planned_action(file_menu, "Exporter XLSX / CSV / PDF", "Étape 4")
+        import_menu = file_menu.addMenu("Importer")
+        act_imp_xlsx = QAction("Classeur Excel (.xlsx)...", self)
+        act_imp_xlsx.triggered.connect(self.import_xlsx_dialog)
+        import_menu.addAction(act_imp_xlsx)
+
+        act_imp_csv = QAction("Fichier CSV (.csv)...", self)
+        act_imp_csv.triggered.connect(self.import_csv_dialog)
+        import_menu.addAction(act_imp_csv)
+
+        export_menu = file_menu.addMenu("Exporter")
+        act_exp_xlsx = QAction("Classeur Excel (.xlsx)...", self)
+        act_exp_xlsx.triggered.connect(self.export_xlsx_dialog)
+        export_menu.addAction(act_exp_xlsx)
+
+        act_exp_csv = QAction("Feuille active en CSV (.csv)...", self)
+        act_exp_csv.triggered.connect(self.export_csv_dialog)
+        export_menu.addAction(act_exp_csv)
+
+        act_exp_pdf = QAction("Feuille active en PDF (.pdf)...", self)
+        act_exp_pdf.triggered.connect(self.export_pdf_dialog)
+        export_menu.addAction(act_exp_pdf)
+
+        file_menu.addSeparator()
+        act_page_setup = QAction("Mise en page...", self)
+        act_page_setup.triggered.connect(self.configure_print_settings)
+        file_menu.addAction(act_page_setup)
+
+        act_preview = QAction("Aperçu avant impression...", self)
+        act_preview.triggered.connect(self.preview_print)
+        file_menu.addAction(act_preview)
+
+        act_print = QAction("Imprimer...", self)
+        act_print.setShortcut(QKeySequence.StandardKey.Print)
+        act_print.triggered.connect(self.print_current_sheet)
+        file_menu.addAction(act_print)
+
         file_menu.addSeparator()
 
         self.action_quit = QAction("&Quitter", self)
@@ -224,10 +279,121 @@ class MainWindow(QMainWindow):
         insert_menu.addSeparator()
         self._add_planned_action(insert_menu, "Graphique", "Étape 5")
 
-        # Menu Format
+        # Menu Format (Étape 3)
         format_menu = menubar.addMenu("F&ormat")
-        self._add_planned_action(format_menu, "Police, couleurs et bordures", "Étape 3")
-        self._add_planned_action(format_menu, "Formats numériques / monétaire / date", "Étape 3")
+
+        self.action_format_dialog = QAction("Format de cellule...", self)
+        self.action_format_dialog.setShortcut(QKeySequence("Ctrl+1"))
+        self.action_format_dialog.triggered.connect(self._open_format_dialog)
+        format_menu.addAction(self.action_format_dialog)
+        format_menu.addSeparator()
+
+        self.action_bold = QAction("Gras", self, checkable=True)
+        self.action_bold.setShortcut(QKeySequence.StandardKey.Bold)
+        bold_font = QFont(self.action_bold.font())
+        bold_font.setBold(True)
+        self.action_bold.setFont(bold_font)
+        self.action_bold.toggled.connect(lambda checked: self._apply_toggle_style("bold", checked))
+        format_menu.addAction(self.action_bold)
+
+        self.action_italic = QAction("Italique", self, checkable=True)
+        self.action_italic.setShortcut(QKeySequence.StandardKey.Italic)
+        italic_font = QFont(self.action_italic.font())
+        italic_font.setItalic(True)
+        self.action_italic.setFont(italic_font)
+        self.action_italic.toggled.connect(
+            lambda checked: self._apply_toggle_style("italic", checked)
+        )
+        format_menu.addAction(self.action_italic)
+
+        self.action_underline = QAction("Souligné", self, checkable=True)
+        self.action_underline.setShortcut(QKeySequence.StandardKey.Underline)
+        self.action_underline.toggled.connect(
+            lambda checked: self._apply_toggle_style("underline", checked)
+        )
+        format_menu.addAction(self.action_underline)
+
+        format_menu.addSeparator()
+
+        self.action_text_color = QAction("Couleur du texte...", self)
+        self.action_text_color.triggered.connect(self._pick_text_color)
+        format_menu.addAction(self.action_text_color)
+
+        self.action_bg_color = QAction("Couleur de fond...", self)
+        self.action_bg_color.triggered.connect(self._pick_bg_color)
+        format_menu.addAction(self.action_bg_color)
+
+        format_menu.addSeparator()
+
+        # Sous-menu Alignement
+        align_menu = format_menu.addMenu("Alignement")
+        self.align_group = QActionGroup(self)
+        self.align_group.setExclusive(False)
+
+        self.action_align_left = QAction("Aligner à gauche", self, checkable=True)
+        self.action_align_left.triggered.connect(lambda: self._apply_h_align("left"))
+        self.action_align_center = QAction("Centrer", self, checkable=True)
+        self.action_align_center.triggered.connect(lambda: self._apply_h_align("center"))
+        self.action_align_right = QAction("Aligner à droite", self, checkable=True)
+        self.action_align_right.triggered.connect(lambda: self._apply_h_align("right"))
+
+        for act in (self.action_align_left, self.action_align_center, self.action_align_right):
+            self.align_group.addAction(act)
+            align_menu.addAction(act)
+
+        align_menu.addSeparator()
+        act_top = QAction("Aligner en haut", self)
+        act_top.triggered.connect(lambda: self._apply_v_align("top"))
+        act_mid = QAction("Centrer verticalement", self)
+        act_mid.triggered.connect(lambda: self._apply_v_align("middle"))
+        act_bot = QAction("Aligner en bas", self)
+        act_bot.triggered.connect(lambda: self._apply_v_align("bottom"))
+        align_menu.addActions([act_top, act_mid, act_bot])
+
+        # Sous-menu Bordures
+        border_menu = format_menu.addMenu("Bordures")
+        self.border_menu = border_menu
+        act_b_all = QAction("Toutes les bordures", self)
+        act_b_all.triggered.connect(lambda: self._apply_border_preset("all"))
+        act_b_out = QAction("Contour extérieur", self)
+        act_b_out.triggered.connect(lambda: self._apply_border_preset("outline"))
+        act_b_bot = QAction("Bordure inférieure", self)
+        act_b_bot.triggered.connect(lambda: self._apply_border_preset("bottom"))
+        act_b_none = QAction("Aucune bordure", self)
+        act_b_none.triggered.connect(lambda: self._apply_border_preset("none"))
+        border_menu.addActions([act_b_all, act_b_out, act_b_bot, act_b_none])
+
+        # Sous-menu Format numérique
+        num_menu = format_menu.addMenu("Format de nombre")
+        act_fmt_gen = QAction("Standard", self)
+        act_fmt_gen.triggered.connect(lambda: self._apply_number_format(None))
+        act_fmt_num = QAction("Nombre (1 234,56)", self)
+        act_fmt_num.triggered.connect(lambda: self._apply_number_format("number_2"))
+        self.action_currency = QAction("Monétaire (€)", self)
+        self.action_currency.triggered.connect(lambda: self._apply_number_format("currency_eur"))
+        self.action_percent = QAction("Pourcentage (%)", self)
+        self.action_percent.triggered.connect(lambda: self._apply_number_format("percent_2"))
+        act_fmt_date = QAction("Date (JJ/MM/AAAA)", self)
+        act_fmt_date.triggered.connect(lambda: self._apply_number_format("date_fr"))
+        act_fmt_custom = QAction("Format personnalisé...", self)
+        act_fmt_custom.triggered.connect(self._open_custom_format_dialog)
+        num_menu.addActions(
+            [
+                act_fmt_gen,
+                act_fmt_num,
+                self.action_currency,
+                self.action_percent,
+                act_fmt_date,
+                act_fmt_custom,
+            ]
+        )
+
+        format_menu.addSeparator()
+        self.action_clear_formatting = QAction("Effacer la mise en forme", self)
+        self.action_clear_formatting.triggered.connect(self._clear_formatting)
+        format_menu.addAction(self.action_clear_formatting)
+
+        format_menu.addSeparator()
         self._add_planned_action(format_menu, "Mise en forme conditionnelle", "Étape 5")
 
         # Menu Données
@@ -237,7 +403,7 @@ class MainWindow(QMainWindow):
 
         # Menu Aide
         help_menu = menubar.addMenu("Ai&de")
-        self.action_roadmap = QAction("Fonctionnalités de l'étape 1", self)
+        self.action_roadmap = QAction("Fonctionnalités disponibles (Étape 4)", self)
         self.action_roadmap.triggered.connect(self._show_step_status)
         help_menu.addAction(self.action_roadmap)
 
@@ -253,6 +419,48 @@ class MainWindow(QMainWindow):
         self.main_toolbar.addAction(self.action_new)
         self.main_toolbar.addAction(self.action_open)
         self.main_toolbar.addAction(self.action_save)
+        self.main_toolbar.addSeparator()
+
+        # Mise en forme rapide
+        self.action_bold.setText("G")
+        self.action_bold.setToolTip("Gras (Ctrl+B)")
+        self.action_italic.setText("I")
+        self.action_italic.setToolTip("Italique (Ctrl+I)")
+        self.action_underline.setText("S")
+        self.action_underline.setToolTip("Souligné (Ctrl+U)")
+        self.main_toolbar.addAction(self.action_bold)
+        self.main_toolbar.addAction(self.action_italic)
+        self.main_toolbar.addAction(self.action_underline)
+
+        self.action_text_color.setText("Texte A")
+        self.action_text_color.setToolTip("Couleur du texte")
+        self.action_bg_color.setText("Fond")
+        self.action_bg_color.setToolTip("Couleur de fond")
+        self.main_toolbar.addAction(self.action_text_color)
+        self.main_toolbar.addAction(self.action_bg_color)
+
+        border_btn = QToolButton(self)
+        border_btn.setText("Bordures")
+        border_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        border_btn.setMenu(self.border_menu)
+        self.main_toolbar.addWidget(border_btn)
+
+        self.main_toolbar.addSeparator()
+        self.action_align_left.setText("Gauche")
+        self.action_align_center.setText("Centré")
+        self.action_align_right.setText("Droite")
+        self.main_toolbar.addAction(self.action_align_left)
+        self.main_toolbar.addAction(self.action_align_center)
+        self.main_toolbar.addAction(self.action_align_right)
+
+        self.main_toolbar.addSeparator()
+        self.action_currency.setText("€")
+        self.action_currency.setToolTip("Format monétaire (€)")
+        self.action_percent.setText("%")
+        self.action_percent.setToolTip("Format pourcentage (%)")
+        self.main_toolbar.addAction(self.action_currency)
+        self.main_toolbar.addAction(self.action_percent)
+
         self.main_toolbar.addSeparator()
         self.main_toolbar.addAction(self.action_insert_row)
         self.main_toolbar.addAction(self.action_insert_col)
@@ -294,7 +502,7 @@ class MainWindow(QMainWindow):
 
     def _sync_after_workbook_change(self) -> None:
         sheet = self.workbook.active_sheet
-        self.model.set_worksheet(sheet)
+        self.model.set_workbook(self.workbook)
         self.view.apply_sheet_dimensions(sheet)
         self.sheet_tabs.set_sheets(
             [s.name for s in self.workbook.sheets],
@@ -304,6 +512,20 @@ class MainWindow(QMainWindow):
         r, c = sheet.active_cell
         self._on_active_cell_changed(r, c)
 
+    def _sync_format_toolbar_state(self, row: int, col: int) -> None:
+        cell = self.workbook.active_sheet.get_cell(row, col)
+        style = CellStyle.from_dict(cell.style if cell else None)
+        self._syncing_format_actions = True
+        try:
+            self.action_bold.setChecked(style.bold)
+            self.action_italic.setChecked(style.italic)
+            self.action_underline.setChecked(style.underline)
+            self.action_align_left.setChecked(style.h_align == "left")
+            self.action_align_center.setChecked(style.h_align == "center")
+            self.action_align_right.setChecked(style.h_align == "right")
+        finally:
+            self._syncing_format_actions = False
+
     def _on_active_cell_changed(self, row: int, col: int) -> None:
         sheet = self.workbook.active_sheet
         if not (0 <= row < sheet.row_count and 0 <= col < sheet.col_count):
@@ -311,10 +533,17 @@ class MainWindow(QMainWindow):
         ref = cell_ref(row, col)
         raw_text = sheet.get_edit_text(row, col)
         self.formula_bar.set_cell_info(ref, raw_text)
+        self._sync_format_toolbar_state(row, col)
 
         cell = sheet.get_cell(row, col)
         dtype = cell.data_type if cell is not None else CellDataType.EMPTY
-        self._status_cell_label.setText(f"{ref} | {_DATA_TYPE_LABELS[dtype]}")
+        if cell is not None and isinstance(cell.value, FormulaError):
+            info = f"{ref} | Erreur {cell.value.code} : {cell.value.message}"
+        elif cell is not None and dtype == CellDataType.FORMULA:
+            info = f"{ref} | Formule → {cell.display_text()}"
+        else:
+            info = f"{ref} | {_DATA_TYPE_LABELS[dtype]}"
+        self._status_cell_label.setText(info)
         self._status_dims_label.setText(
             f"Feuille : {sheet.name} ({sheet.row_count} lignes × {sheet.col_count} colonnes)"
         )
@@ -325,6 +554,121 @@ class MainWindow(QMainWindow):
             idx = self.model.index(0, 0)
         self.model.setData(idx, text, Qt.ItemDataRole.EditRole)
         self.view.setFocus()
+
+    # ------------------------------------------------------------------
+    # Actions de mise en forme (Étape 3)
+    # ------------------------------------------------------------------
+
+    def _apply_toggle_style(self, attr: str, checked: bool) -> None:
+        if self._syncing_format_actions:
+            return
+        coords = self.view.selected_coords()
+        if coords:
+            self.model.apply_style(coords, **{attr: checked})
+
+    def _apply_h_align(self, align: str) -> None:
+        if self._syncing_format_actions:
+            return
+        coords = self.view.selected_coords()
+        if coords:
+            self.model.apply_style(coords, h_align=align)
+            r, c = self.workbook.active_sheet.active_cell
+            self._sync_format_toolbar_state(r, c)
+
+    def _apply_v_align(self, align: str) -> None:
+        coords = self.view.selected_coords()
+        if coords:
+            self.model.apply_style(coords, v_align=align)
+
+    def _pick_text_color(self) -> None:
+        coords = self.view.selected_coords()
+        if not coords:
+            return
+        r, c = coords[0]
+        cell = self.workbook.active_sheet.get_cell(r, c)
+        initial = QColor(cell.style.get("text_color", "#0f172a")) if cell else QColor("#0f172a")
+        color = QColorDialog.getColor(initial, self, "Couleur du texte")
+        if color.isValid():
+            self.model.apply_style(coords, text_color=color.name())
+
+    def _pick_bg_color(self) -> None:
+        coords = self.view.selected_coords()
+        if not coords:
+            return
+        r, c = coords[0]
+        cell = self.workbook.active_sheet.get_cell(r, c)
+        initial = QColor(cell.style.get("bg_color", "#fef08a")) if cell else QColor("#fef08a")
+        color = QColorDialog.getColor(initial, self, "Couleur de fond")
+        if color.isValid():
+            self.model.apply_style(coords, bg_color=color.name())
+
+    def _apply_border_preset(self, preset: str) -> None:
+        coords = self.view.selected_coords()
+        if coords:
+            self.model.apply_border_preset(coords, preset)
+
+    def _apply_number_format(self, number_format: str | None) -> None:
+        coords = self.view.selected_coords()
+        if coords:
+            self.model.apply_number_format(coords, number_format)
+
+    def _open_custom_format_dialog(self) -> None:
+        coords = self.view.selected_coords()
+        if not coords:
+            return
+        r, c = coords[0]
+        cell = self.workbook.active_sheet.get_cell(r, c)
+        current_fmt = cell.number_format if cell and cell.number_format else ""
+        pattern, ok = QInputDialog.getText(
+            self,
+            "Format numérique personnalisé",
+            'Entrez un motif (ex: #,##0.0 "kg", 0.00%, dd/mm/yyyy) :',
+            text=current_fmt,
+        )
+        if ok:
+            cleaned = pattern.strip()
+            self.model.apply_number_format(coords, cleaned if cleaned else None)
+
+    def _open_format_dialog(self) -> None:
+        coords = self.view.selected_coords()
+        if not coords:
+            return
+        r, c = coords[0]
+        cell = self.workbook.active_sheet.get_cell(r, c)
+        style = CellStyle.from_dict(cell.style if cell else None)
+        num_fmt = cell.number_format if cell else None
+        sample = cell.value if cell else 1234.56
+
+        dlg = FormatCellsDialog(style, num_fmt, sample, self)
+        if dlg.exec() == dlg.DialogCode.Accepted:
+            chosen_style = dlg.selected_style()
+            chosen_fmt = dlg.selected_number_format()
+            self.model.apply_style(
+                coords,
+                font_family=chosen_style.font_family,
+                font_size=chosen_style.font_size,
+                bold=chosen_style.bold,
+                italic=chosen_style.italic,
+                underline=chosen_style.underline,
+                text_color=chosen_style.text_color,
+                bg_color=chosen_style.bg_color,
+                h_align=chosen_style.h_align,
+                v_align=chosen_style.v_align,
+                borders=chosen_style.borders,
+            )
+            self.model.apply_number_format(coords, chosen_fmt)
+            self._sync_format_toolbar_state(r, c)
+
+    def _clear_formatting(self) -> None:
+        coords = self.view.selected_coords()
+        if coords:
+            self.model.clear_formatting(coords)
+            r, c = self.workbook.active_sheet.active_cell
+            self._sync_format_toolbar_state(r, c)
+
+    # ------------------------------------------------------------------
+    # Gestion des fichiers et feuilles
+    # ------------------------------------------------------------------
 
     def _confirm_discard_if_modified(self) -> bool:
         if not self.workbook.modified:
@@ -365,7 +709,31 @@ class MainWindow(QMainWindow):
             self.open_file_path(Path(file_path))
 
     def open_file_path(self, path: Path) -> None:
-        """Charge un fichier .mxl dans la fenêtre."""
+        """Charge un fichier .mxl (ou importe .xlsx / .csv) dans la fenêtre."""
+        ext = path.suffix.lower()
+        if ext == ".xlsx":
+            try:
+                loaded, warnings = import_xlsx_to_workbook(path)
+            except XlsxFormatError as exc:
+                QMessageBox.critical(self, "Erreur d'import XLSX", str(exc))
+                return
+            self.workbook = loaded
+            self._sync_after_workbook_change()
+            self._show_compat_warnings("Importation XLSX", warnings)
+            self.statusBar().showMessage(f"Classeur Excel importé : {path.name}", 4000)
+            return
+
+        if ext == ".csv":
+            try:
+                loaded, warnings = import_csv_to_workbook(path)
+            except CsvFormatError as exc:
+                QMessageBox.critical(self, "Erreur d'import CSV", str(exc))
+                return
+            self.workbook = loaded
+            self._sync_after_workbook_change()
+            self.statusBar().showMessage(f"Fichier CSV importé : {path.name}", 4000)
+            return
+
         try:
             loaded = load_workbook(path)
         except NativeFormatError as exc:
@@ -374,6 +742,148 @@ class MainWindow(QMainWindow):
         self.workbook = loaded
         self._sync_after_workbook_change()
         self.statusBar().showMessage(f"Classeur ouvert : {path.name}", 4000)
+
+    def _show_compat_warnings(self, title: str, warnings: list[str]) -> None:
+        if not warnings:
+            return
+        QMessageBox.information(
+            self,
+            f"{title} — Avertissements de compatibilité",
+            "Certains éléments Excel ne sont pas intégralement pris en charge :\n\n• "
+            + "\n• ".join(warnings),
+        )
+
+    def import_xlsx_dialog(self) -> None:
+        """Importe un fichier .xlsx."""
+        if not self._confirm_discard_if_modified():
+            return
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Importer un classeur Excel (.xlsx)",
+            "",
+            "Classeur Excel (*.xlsx);;Tous les fichiers (*)",
+        )
+        if not file_path:
+            return
+        try:
+            loaded, warnings = import_xlsx_to_workbook(Path(file_path))
+        except XlsxFormatError as exc:
+            QMessageBox.critical(self, "Erreur d'import XLSX", str(exc))
+            return
+        self.workbook = loaded
+        self._sync_after_workbook_change()
+        self._show_compat_warnings("Importation XLSX", warnings)
+        self.statusBar().showMessage(f"XLSX importé : {Path(file_path).name}", 4000)
+
+    def export_xlsx_dialog(self) -> None:
+        """Exporte le classeur complet au format .xlsx."""
+        default_name = (
+            str(self.workbook.file_path.with_suffix(".xlsx"))
+            if self.workbook.file_path
+            else "classeur.xlsx"
+        )
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Exporter au format Excel (.xlsx)",
+            default_name,
+            "Classeur Excel (*.xlsx)",
+        )
+        if not file_path:
+            return
+        try:
+            out_path, warnings = export_workbook_to_xlsx(self.workbook, Path(file_path))
+        except XlsxFormatError as exc:
+            QMessageBox.critical(self, "Erreur d'export XLSX", str(exc))
+            return
+        self._show_compat_warnings("Exportation XLSX", warnings)
+        self.statusBar().showMessage(f"Exporté vers : {out_path.name}", 4000)
+
+    def import_csv_dialog(self) -> None:
+        """Importe un fichier CSV avec choix du séparateur et de l'encodage."""
+        if not self._confirm_discard_if_modified():
+            return
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Importer un fichier CSV",
+            "",
+            "Fichiers CSV (*.csv *.txt);;Tous les fichiers (*)",
+        )
+        if not file_path:
+            return
+        dlg = CsvOptionsDialog(is_export=False, parent=self)
+        if dlg.exec() != dlg.DialogCode.Accepted:
+            return
+        try:
+            loaded, warnings = import_csv_to_workbook(Path(file_path), dlg.options())
+        except CsvFormatError as exc:
+            QMessageBox.critical(self, "Erreur d'import CSV", str(exc))
+            return
+        self.workbook = loaded
+        self._sync_after_workbook_change()
+        msg = warnings[0] if warnings else f"CSV importé : {Path(file_path).name}"
+        self.statusBar().showMessage(msg, 5000)
+
+    def export_csv_dialog(self) -> None:
+        """Exporte la feuille active vers un fichier CSV."""
+        default_name = f"{self.workbook.active_sheet.name}.csv"
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Exporter la feuille en CSV",
+            default_name,
+            "Fichiers CSV (*.csv)",
+        )
+        if not file_path:
+            return
+        dlg = CsvOptionsDialog(is_export=True, parent=self)
+        if dlg.exec() != dlg.DialogCode.Accepted:
+            return
+        try:
+            out_path = export_sheet_to_csv(
+                self.workbook.active_sheet, Path(file_path), dlg.options()
+            )
+        except CsvFormatError as exc:
+            QMessageBox.critical(self, "Erreur d'export CSV", str(exc))
+            return
+        self.statusBar().showMessage(f"CSV exporté : {out_path.name}", 4000)
+
+    def configure_print_settings(self) -> bool:
+        """Ouvre le dialogue de mise en page (orientation, marges, ajustement)."""
+        dlg = PrintSettingsDialog(self._print_settings, self)
+        if dlg.exec() == dlg.DialogCode.Accepted:
+            self._print_settings = dlg.settings()
+            return True
+        return False
+
+    def export_pdf_dialog(self) -> None:
+        """Exporte la feuille active en PDF après validation de la mise en page."""
+        if not self.configure_print_settings():
+            return
+        default_name = f"{self.workbook.active_sheet.name}.pdf"
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Exporter la feuille en PDF",
+            default_name,
+            "Document PDF (*.pdf)",
+        )
+        if not file_path:
+            return
+        try:
+            out_path = export_sheet_to_pdf(
+                self.workbook.active_sheet, Path(file_path), self._print_settings
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Erreur d'export PDF", str(exc))
+            return
+        self.statusBar().showMessage(f"PDF exporté : {out_path.name}", 4000)
+
+    def preview_print(self) -> None:
+        """Affiche l'aperçu avant impression de la feuille active."""
+        preview_sheet_print(self.workbook.active_sheet, self._print_settings, self)
+
+    def print_current_sheet(self) -> None:
+        """Imprime la feuille active."""
+        if print_sheet_dialog(self.workbook.active_sheet, self._print_settings, self):
+            self.statusBar().showMessage("Document envoyé à l'imprimante.", 4000)
 
     def save_current_workbook(self) -> bool:
         """Enregistre le classeur courant, ou demande un chemin si nouveau."""
@@ -517,23 +1027,24 @@ class MainWindow(QMainWindow):
     def _show_step_status(self) -> None:
         QMessageBox.information(
             self,
-            "Étape 1 — Socle fonctionnel",
+            "Étape 4 — Compatibilité bureautique",
             "Disponible dès maintenant :\n"
-            "• Grille QTableView + modèle clairsemé\n"
-            "• Saisie typée (nombres, dates, booléens, texte)\n"
-            "• Barre de formule et navigation multi-feuilles\n"
-            "• Insertion/suppression de lignes et colonnes\n"
-            "• Enregistrement et ouverture au format natif .mxl\n\n"
-            "Prochaine étape (Étape 2) : moteur de formules indépendant.",
+            "• Socle PySide6, multi-feuilles et format natif .mxl\n"
+            "• Moteur de formules indépendant (14 fonctions, dépendances, cycles)\n"
+            "• Mise en forme complète (polices, couleurs, bordures, formats)\n"
+            "• Import / Export XLSX (OpenPyXL) avec avertissements de compatibilité\n"
+            "• Import / Export CSV (séparateurs, encodages, guillemets)\n"
+            "• Export PDF, aperçu avant impression et impression\n\n"
+            "Prochaine étape (Étape 5) : tri, filtres, recherche, graphiques et MFC.",
         )
 
     def _show_about(self) -> None:
         QMessageBox.about(
             self,
             "À propos de Mini-Excel",
-            "<h3>Mini-Excel (Étape 1)</h3>"
+            "<h3>Mini-Excel (Étape 4)</h3>"
             "<p>Tableur de bureau autonome léger conçu en Python 3 et PySide6.</p>"
-            "<p>Format de fichier natif : <code>.mxl</code> (archive ZIP + JSON).</p>",
+            "<p>Formats pris en charge : <code>.mxl</code>, <code>.xlsx</code>, <code>.csv</code>, <code>.pdf</code>.</p>",
         )
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802

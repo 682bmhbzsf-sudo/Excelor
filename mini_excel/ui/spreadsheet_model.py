@@ -1,14 +1,18 @@
-"""Modèle Qt (QAbstractTableModel) relié à une feuille de calcul Worksheet."""
+"""Modèle Qt (QAbstractTableModel) relié au classeur, au moteur de calcul et aux styles."""
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QFont
 
-from mini_excel.core.cell import CellDataType
-from mini_excel.core.workbook import col_index_to_letter
+from mini_excel.core.cell import CellDataType, FormulaError
+from mini_excel.core.style import CellStyle
+from mini_excel.core.workbook import Workbook, col_index_to_letter
 from mini_excel.core.worksheet import Worksheet
+from mini_excel.ui.cell_delegate import BORDER_ROLE
 
 
 class SpreadsheetModel(QAbstractTableModel):
@@ -16,14 +20,22 @@ class SpreadsheetModel(QAbstractTableModel):
 
     sheetModified = Signal()
 
-    def __init__(self, worksheet: Worksheet, parent: Any = None) -> None:
+    def __init__(self, workbook: Workbook, parent: Any = None) -> None:
         super().__init__(parent)
-        self._worksheet: Worksheet = worksheet
+        self._workbook: Workbook = workbook
+        self._worksheet: Worksheet = workbook.active_sheet
 
     @property
     def worksheet(self) -> Worksheet:
         """Retourne la feuille actuellement associée au modèle."""
         return self._worksheet
+
+    def set_workbook(self, workbook: Workbook) -> None:
+        """Associe un nouveau classeur au modèle."""
+        self.beginResetModel()
+        self._workbook = workbook
+        self._worksheet = workbook.active_sheet
+        self.endResetModel()
 
     def set_worksheet(self, worksheet: Worksheet) -> None:
         """Remplace la feuille affichée par le modèle."""
@@ -78,19 +90,88 @@ class SpreadsheetModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.EditRole:
             return cell.edit_text() if cell is not None else ""
 
-        if role == Qt.ItemDataRole.TextAlignmentRole:
-            if cell is None or cell.data_type == CellDataType.EMPTY:
+        if cell is None:
+            if role == Qt.ItemDataRole.TextAlignmentRole:
                 return int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-            if cell.data_type in (CellDataType.NUMBER, CellDataType.DATE):
-                return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            if cell.data_type == CellDataType.BOOLEAN:
-                return int(Qt.AlignmentFlag.AlignCenter)
-            return int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            return None
 
-        if role == Qt.ItemDataRole.ToolTipRole and cell is not None:
+        style = CellStyle.from_dict(cell.style)
+
+        if role == Qt.ItemDataRole.FontRole:
+            if (
+                style.font_family
+                or style.font_size
+                or style.bold
+                or style.italic
+                or style.underline
+            ):
+                font = QFont()
+                if style.font_family:
+                    font.setFamily(style.font_family)
+                if style.font_size:
+                    font.setPointSize(style.font_size)
+                font.setBold(style.bold)
+                font.setItalic(style.italic)
+                font.setUnderline(style.underline)
+                return font
+            return None
+
+        if role == Qt.ItemDataRole.ForegroundRole:
+            if isinstance(cell.value, FormulaError):
+                return QColor("#dc2626")
+            if style.text_color:
+                return QColor(style.text_color)
+            return None
+
+        if role == Qt.ItemDataRole.BackgroundRole:
+            if style.bg_color:
+                return QBrush(QColor(style.bg_color))
+            return None
+
+        if role == BORDER_ROLE:
+            return style.borders if style.borders else None
+
+        if role == Qt.ItemDataRole.TextAlignmentRole:
+            if style.h_align == "left":
+                h_flag = Qt.AlignmentFlag.AlignLeft
+            elif style.h_align == "center":
+                h_flag = Qt.AlignmentFlag.AlignHCenter
+            elif style.h_align == "right":
+                h_flag = Qt.AlignmentFlag.AlignRight
+            else:
+                val = cell.value
+                if isinstance(val, (bool, FormulaError)):
+                    h_flag = Qt.AlignmentFlag.AlignHCenter
+                elif isinstance(val, (int, float, date)):
+                    h_flag = Qt.AlignmentFlag.AlignRight
+                else:
+                    h_flag = Qt.AlignmentFlag.AlignLeft
+
+            if style.v_align == "top":
+                v_flag = Qt.AlignmentFlag.AlignTop
+            elif style.v_align == "bottom":
+                v_flag = Qt.AlignmentFlag.AlignBottom
+            else:
+                v_flag = Qt.AlignmentFlag.AlignVCenter
+
+            return int(h_flag | v_flag)
+
+        if role == Qt.ItemDataRole.ToolTipRole:
             if cell.data_type == CellDataType.FORMULA:
-                return f"Formule brute (évaluation à l'étape 2) : {cell.raw_value}"
+                if isinstance(cell.value, FormulaError):
+                    return f"Formule : {cell.raw_value}\nErreur {cell.value.code} : {cell.value.message}"
+                return f"Formule : {cell.raw_value}\nRésultat : {cell.display_text()}"
         return None
+
+    def _emit_cells_changed(self, coords: list[tuple[int, int]]) -> None:
+        for r, c in coords:
+            idx = self.index(r, c)
+            self.dataChanged.emit(idx, idx)
+
+    def _emit_recalculated(self, updated_coords: list[tuple[str, int, int]]) -> None:
+        current_name = self._worksheet.name
+        coords = [(r, c) for sheet_name, r, c in updated_coords if sheet_name == current_name]
+        self._emit_cells_changed(coords)
 
     def setData(  # noqa: N802
         self,
@@ -104,18 +185,12 @@ class SpreadsheetModel(QAbstractTableModel):
         row = index.row()
         col = index.column()
         before = self._worksheet.get_edit_text(row, col)
-        self._worksheet.set_cell_input(row, col, value)
+        sheet_idx = self._workbook.sheets.index(self._worksheet)
+        updated = self._workbook.set_cell_input(row, col, value, sheet_index=sheet_idx)
         after = self._worksheet.get_edit_text(row, col)
 
-        self.dataChanged.emit(
-            index,
-            index,
-            [
-                Qt.ItemDataRole.DisplayRole,
-                Qt.ItemDataRole.EditRole,
-                Qt.ItemDataRole.TextAlignmentRole,
-            ],
-        )
+        self.dataChanged.emit(index, index)
+        self._emit_recalculated(updated)
         if before != after or str(value) != before:
             self.sheetModified.emit()
         return True
@@ -125,28 +200,72 @@ class SpreadsheetModel(QAbstractTableModel):
         coords = [(idx.row(), idx.column()) for idx in indexes if idx.isValid()]
         if not coords:
             return False
-        if not self._worksheet.clear_cells(coords):
+        sheet_idx = self._workbook.sheets.index(self._worksheet)
+        had_any = any(self._worksheet.get_cell(r, c) is not None for r, c in coords)
+        updated = self._workbook.clear_cells(coords, sheet_index=sheet_idx)
+        if not had_any and not updated:
             return False
 
-        for idx in indexes:
-            if idx.isValid():
-                self.dataChanged.emit(
-                    idx,
-                    idx,
-                    [
-                        Qt.ItemDataRole.DisplayRole,
-                        Qt.ItemDataRole.EditRole,
-                        Qt.ItemDataRole.TextAlignmentRole,
-                    ],
-                )
+        self._emit_cells_changed(coords)
+        self._emit_recalculated(updated)
         self.sheetModified.emit()
         return True
 
+    def apply_style(self, coords: list[tuple[int, int]], **style_updates: Any) -> None:
+        """Applique des attributs de style aux coordonnées et rafraîchit la vue."""
+        if not coords:
+            return
+        sheet_idx = self._workbook.sheets.index(self._worksheet)
+        self._workbook.apply_style(coords, sheet_index=sheet_idx, **style_updates)
+        self._emit_cells_changed(coords)
+        self.sheetModified.emit()
+
+    def apply_number_format(
+        self,
+        coords: list[tuple[int, int]],
+        number_format: str | None,
+    ) -> None:
+        """Applique un format numérique/monétaire/date aux coordonnées."""
+        if not coords:
+            return
+        sheet_idx = self._workbook.sheets.index(self._worksheet)
+        self._workbook.apply_number_format(coords, number_format, sheet_index=sheet_idx)
+        self._emit_cells_changed(coords)
+        self.sheetModified.emit()
+
+    def apply_border_preset(
+        self,
+        coords: list[tuple[int, int]],
+        preset: str,
+        color: str = "#1e293b",
+        line_style: str = "thin",
+    ) -> None:
+        """Applique un préréglage de bordures et rafraîchit la vue."""
+        if not coords:
+            return
+        sheet_idx = self._workbook.sheets.index(self._worksheet)
+        self._workbook.apply_border_preset(
+            coords, preset, color=color, line_style=line_style, sheet_index=sheet_idx
+        )
+        self._emit_cells_changed(coords)
+        self.sheetModified.emit()
+
+    def clear_formatting(self, coords: list[tuple[int, int]]) -> None:
+        """Efface uniquement la mise en forme des coordonnées données."""
+        if not coords:
+            return
+        sheet_idx = self._workbook.sheets.index(self._worksheet)
+        if self._workbook.clear_formatting(coords, sheet_index=sheet_idx):
+            self._emit_cells_changed(coords)
+            self.sheetModified.emit()
+
     def insert_row(self, row_idx: int) -> None:
-        """Insère une ligne et notifie la vue."""
+        """Insère une ligne, décale les formules et recalcule le classeur."""
         self.beginInsertRows(QModelIndex(), row_idx, row_idx)
         self._worksheet.insert_row(row_idx)
         self.endInsertRows()
+        updated = self._workbook.recalculate_all()
+        self._emit_recalculated(updated)
         self.sheetModified.emit()
 
     def delete_row(self, row_idx: int) -> bool:
@@ -156,14 +275,18 @@ class SpreadsheetModel(QAbstractTableModel):
         self.beginRemoveRows(QModelIndex(), row_idx, row_idx)
         self._worksheet.delete_row(row_idx)
         self.endRemoveRows()
+        updated = self._workbook.recalculate_all()
+        self._emit_recalculated(updated)
         self.sheetModified.emit()
         return True
 
     def insert_col(self, col_idx: int) -> None:
-        """Insère une colonne et notifie la vue."""
+        """Insère une colonne, décale les formules et recalcule le classeur."""
         self.beginInsertColumns(QModelIndex(), col_idx, col_idx)
         self._worksheet.insert_col(col_idx)
         self.endInsertColumns()
+        updated = self._workbook.recalculate_all()
+        self._emit_recalculated(updated)
         self.sheetModified.emit()
 
     def delete_col(self, col_idx: int) -> bool:
@@ -173,5 +296,7 @@ class SpreadsheetModel(QAbstractTableModel):
         self.beginRemoveColumns(QModelIndex(), col_idx, col_idx)
         self._worksheet.delete_col(col_idx)
         self.endRemoveColumns()
+        updated = self._workbook.recalculate_all()
+        self._emit_recalculated(updated)
         self.sheetModified.emit()
         return True

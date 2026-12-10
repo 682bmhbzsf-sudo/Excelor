@@ -163,6 +163,7 @@ def load_workbook(path: str | Path) -> Workbook:
             workbook.sheets = sheets
             active_idx = int(manifest.get("active_sheet_index", 0))
             workbook.active_sheet_index = max(0, min(active_idx, len(sheets) - 1))
+            workbook.recalculate_all()
             workbook.file_path = source
             workbook.modified = False
             return workbook
