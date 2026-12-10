@@ -42,6 +42,7 @@ class Worksheet:
         self.conditional_formats: list[ConditionalRule] = []
         self.column_filters: dict[int, dict[str, Any]] = {}
         self.hidden_rows: set[int] = set()
+        self.merged_ranges: list[tuple[int, int, int, int]] = []
 
     def _validate_coords(self, row: int, col: int) -> None:
         if row < 0 or col < 0:
@@ -172,6 +173,58 @@ class Worksheet:
                     del self.cells[(row, col)]
         return changed
 
+    def merged_range_at(self, row: int, col: int) -> tuple[int, int, int, int] | None:
+        """Retourne la plage fusionnée (r1, c1, r2, c2) contenant (row, col), ou None."""
+        for r1, c1, r2, c2 in self.merged_ranges:
+            if r1 <= row <= r2 and c1 <= col <= c2:
+                return (r1, c1, r2, c2)
+        return None
+
+    def merge_cells(self, r1: int, c1: int, r2: int, c2: int) -> bool:
+        """Fusionne la plage rectangulaire (r1, c1, r2, c2)."""
+        r1, r2 = min(r1, r2), max(r1, r2)
+        c1, c2 = min(c1, c2), max(c1, c2)
+        self._validate_coords(r1, c1)
+        if r1 == r2 and c1 == c2:
+            return False
+        self.ensure_capacity(r2, c2)
+
+        # Supprime les éventuelles fusions qui chevauchent la nouvelle plage
+        self.unmerge_cells(r1, c1, r2, c2)
+
+        # Si la cellule haut-gauche est vide, conserve la première valeur non vide de la plage
+        top_left = self.get_cell(r1, c1)
+        if top_left is None or top_left.is_empty():
+            for r in range(r1, r2 + 1):
+                found = False
+                for c in range(c1, c2 + 1):
+                    cand = self.get_cell(r, c)
+                    if cand is not None and not cand.is_empty():
+                        self.set_cell(r1, c1, cand.clone())
+                        self.clear_cell(r, c)
+                        found = True
+                        break
+                if found:
+                    break
+
+        self.merged_ranges.append((r1, c1, r2, c2))
+        return True
+
+    def unmerge_cells(self, r1: int, c1: int, r2: int, c2: int) -> int:
+        """Scinde toutes les fusions intersectant (r1, c1, r2, c2)."""
+        r1, r2 = min(r1, r2), max(r1, r2)
+        c1, c2 = min(c1, c2), max(c1, c2)
+        kept: list[tuple[int, int, int, int]] = []
+        removed = 0
+        for mr1, mc1, mr2, mc2 in self.merged_ranges:
+            overlaps = not (mr2 < r1 or mr1 > r2 or mc2 < c1 or mc1 > c2)
+            if overlaps:
+                removed += 1
+            else:
+                kept.append((mr1, mc1, mr2, mc2))
+        self.merged_ranges = kept
+        return removed
+
     def insert_row(self, row_idx: int) -> None:
         """Insère une ligne vide à row_idx et décale les lignes suivantes vers le bas."""
         if row_idx < 0:
@@ -190,6 +243,15 @@ class Worksheet:
             new_r = r + 1 if r >= row_idx else r
             new_heights[new_r] = h
         self.row_heights = new_heights
+        self.merged_ranges = [
+            (
+                mr1 + 1 if mr1 >= row_idx else mr1,
+                mc1,
+                mr2 + 1 if mr2 >= row_idx else mr2,
+                mc2,
+            )
+            for mr1, mc1, mr2, mc2 in self.merged_ranges
+        ]
         self.row_count += 1
 
     def delete_row(self, row_idx: int) -> None:
@@ -217,6 +279,15 @@ class Worksheet:
 
         if self.row_count > 1:
             self.row_count -= 1
+        updated_merges: list[tuple[int, int, int, int]] = []
+        for mr1, mc1, mr2, mc2 in self.merged_ranges:
+            if mr1 == row_idx and mr2 == row_idx:
+                continue
+            nr1 = mr1 - 1 if mr1 > row_idx else mr1
+            nr2 = mr2 - 1 if mr2 >= row_idx else mr2
+            if nr2 >= nr1 and (nr2 > nr1 or mc2 > mc1):
+                updated_merges.append((nr1, mc1, nr2, mc2))
+        self.merged_ranges = updated_merges
         active_r, active_c = self.active_cell
         self.active_cell = (min(active_r, self.row_count - 1), active_c)
 
@@ -238,6 +309,15 @@ class Worksheet:
             new_c = c + 1 if c >= col_idx else c
             new_widths[new_c] = w
         self.col_widths = new_widths
+        self.merged_ranges = [
+            (
+                mr1,
+                mc1 + 1 if mc1 >= col_idx else mc1,
+                mr2,
+                mc2 + 1 if mc2 >= col_idx else mc2,
+            )
+            for mr1, mc1, mr2, mc2 in self.merged_ranges
+        ]
         self.col_count += 1
 
     def delete_col(self, col_idx: int) -> None:
@@ -265,6 +345,15 @@ class Worksheet:
 
         if self.col_count > 1:
             self.col_count -= 1
+        updated_merges_c: list[tuple[int, int, int, int]] = []
+        for mr1, mc1, mr2, mc2 in self.merged_ranges:
+            if mc1 == col_idx and mc2 == col_idx:
+                continue
+            nc1 = mc1 - 1 if mc1 > col_idx else mc1
+            nc2 = mc2 - 1 if mc2 >= col_idx else mc2
+            if nc2 >= nc1 and (mr2 > mr1 or nc2 > nc1):
+                updated_merges_c.append((mr1, nc1, mr2, nc2))
+        self.merged_ranges = updated_merges_c
         active_r, active_c = self.active_cell
         self.active_cell = (active_r, min(active_c, self.col_count - 1))
 
@@ -307,4 +396,5 @@ class Worksheet:
             k: dict(v) for k, v in self.column_filters.items()
         }
         copied.hidden_rows = set(self.hidden_rows)
+        copied.merged_ranges = list(self.merged_ranges)
         return copied

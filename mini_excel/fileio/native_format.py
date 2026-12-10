@@ -57,6 +57,8 @@ def _serialize_sheet(sheet: Worksheet) -> dict[str, Any]:
         payload["column_filters"] = {
             str(k): v for k, v in sorted(sheet.column_filters.items())
         }
+    if sheet.merged_ranges:
+        payload["merged_ranges"] = [list(rng) for rng in sheet.merged_ranges]
     return payload
 
 
@@ -98,6 +100,10 @@ def _deserialize_sheet(payload: dict[str, Any]) -> Worksheet:
 
     if sheet.column_filters:
         recompute_hidden_rows(sheet)
+
+    for mr in payload.get("merged_ranges", []):
+        if isinstance(mr, list) and len(mr) == 4:
+            sheet.merged_ranges.append((int(mr[0]), int(mr[1]), int(mr[2]), int(mr[3])))
 
     return sheet
 

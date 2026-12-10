@@ -10,6 +10,7 @@ from PySide6.QtGui import QBrush, QColor, QFont
 
 from mini_excel.core.cell import CellDataType, FormulaError
 from mini_excel.core.conditional_format import evaluate_conditional_overrides
+from mini_excel.core.history import HistoryManager
 from mini_excel.core.style import CellStyle
 from mini_excel.core.workbook import Workbook, col_index_to_letter
 from mini_excel.core.worksheet import Worksheet
@@ -20,11 +21,23 @@ class SpreadsheetModel(QAbstractTableModel):
     """Modèle de données tabulaire virtualisé pour QTableView."""
 
     sheetModified = Signal()
+    historyChanged = Signal()
 
-    def __init__(self, workbook: Workbook, parent: Any = None) -> None:
+    def __init__(
+        self,
+        workbook: Workbook,
+        history: HistoryManager | None = None,
+        parent: Any = None,
+    ) -> None:
         super().__init__(parent)
         self._workbook: Workbook = workbook
         self._worksheet: Worksheet = workbook.active_sheet
+        self._history: HistoryManager | None = history
+
+    def _record_undo(self, description: str) -> None:
+        if self._history is not None:
+            self._history.record(self._workbook, description)
+            self.historyChanged.emit()
 
     @property
     def worksheet(self) -> Worksheet:
@@ -205,6 +218,10 @@ class SpreadsheetModel(QAbstractTableModel):
         row = index.row()
         col = index.column()
         before = self._worksheet.get_edit_text(row, col)
+        if str(value) == before:
+            return False
+
+        self._record_undo("Saisie cellule")
         sheet_idx = self._workbook.sheets.index(self._worksheet)
         updated = self._workbook.set_cell_input(row, col, value, sheet_index=sheet_idx)
         after = self._worksheet.get_edit_text(row, col)
@@ -220,11 +237,12 @@ class SpreadsheetModel(QAbstractTableModel):
         coords = [(idx.row(), idx.column()) for idx in indexes if idx.isValid()]
         if not coords:
             return False
-        sheet_idx = self._workbook.sheets.index(self._worksheet)
         had_any = any(self._worksheet.get_cell(r, c) is not None for r, c in coords)
-        updated = self._workbook.clear_cells(coords, sheet_index=sheet_idx)
-        if not had_any and not updated:
+        if not had_any:
             return False
+        self._record_undo("Effacer cellules")
+        sheet_idx = self._workbook.sheets.index(self._worksheet)
+        updated = self._workbook.clear_cells(coords, sheet_index=sheet_idx)
 
         self._emit_cells_changed(coords)
         self._emit_recalculated(updated)
@@ -235,6 +253,7 @@ class SpreadsheetModel(QAbstractTableModel):
         """Applique des attributs de style aux coordonnées et rafraîchit la vue."""
         if not coords:
             return
+        self._record_undo("Mise en forme")
         sheet_idx = self._workbook.sheets.index(self._worksheet)
         self._workbook.apply_style(coords, sheet_index=sheet_idx, **style_updates)
         self._emit_cells_changed(coords)
@@ -248,6 +267,7 @@ class SpreadsheetModel(QAbstractTableModel):
         """Applique un format numérique/monétaire/date aux coordonnées."""
         if not coords:
             return
+        self._record_undo("Format de nombre")
         sheet_idx = self._workbook.sheets.index(self._worksheet)
         self._workbook.apply_number_format(coords, number_format, sheet_index=sheet_idx)
         self._emit_cells_changed(coords)
@@ -263,6 +283,7 @@ class SpreadsheetModel(QAbstractTableModel):
         """Applique un préréglage de bordures et rafraîchit la vue."""
         if not coords:
             return
+        self._record_undo("Bordures")
         sheet_idx = self._workbook.sheets.index(self._worksheet)
         self._workbook.apply_border_preset(
             coords, preset, color=color, line_style=line_style, sheet_index=sheet_idx
@@ -274,6 +295,14 @@ class SpreadsheetModel(QAbstractTableModel):
         """Efface uniquement la mise en forme des coordonnées données."""
         if not coords:
             return
+        has_fmt = any(
+            (cell := self._worksheet.get_cell(r, c)) is not None
+            and (cell.style or cell.number_format is not None)
+            for r, c in coords
+        )
+        if not has_fmt:
+            return
+        self._record_undo("Effacer la mise en forme")
         sheet_idx = self._workbook.sheets.index(self._worksheet)
         if self._workbook.clear_formatting(coords, sheet_index=sheet_idx):
             self._emit_cells_changed(coords)
@@ -281,6 +310,7 @@ class SpreadsheetModel(QAbstractTableModel):
 
     def insert_row(self, row_idx: int) -> None:
         """Insère une ligne, décale les formules et recalcule le classeur."""
+        self._record_undo("Insérer une ligne")
         self.beginInsertRows(QModelIndex(), row_idx, row_idx)
         self._worksheet.insert_row(row_idx)
         self.endInsertRows()
@@ -292,6 +322,7 @@ class SpreadsheetModel(QAbstractTableModel):
         """Supprime une ligne si le tableau conserve au moins une ligne."""
         if self._worksheet.row_count <= 1:
             return False
+        self._record_undo("Supprimer une ligne")
         self.beginRemoveRows(QModelIndex(), row_idx, row_idx)
         self._worksheet.delete_row(row_idx)
         self.endRemoveRows()
@@ -302,6 +333,7 @@ class SpreadsheetModel(QAbstractTableModel):
 
     def insert_col(self, col_idx: int) -> None:
         """Insère une colonne, décale les formules et recalcule le classeur."""
+        self._record_undo("Insérer une colonne")
         self.beginInsertColumns(QModelIndex(), col_idx, col_idx)
         self._worksheet.insert_col(col_idx)
         self.endInsertColumns()
@@ -313,6 +345,7 @@ class SpreadsheetModel(QAbstractTableModel):
         """Supprime une colonne si le tableau conserve au moins une colonne."""
         if self._worksheet.col_count <= 1:
             return False
+        self._record_undo("Supprimer une colonne")
         self.beginRemoveColumns(QModelIndex(), col_idx, col_idx)
         self._worksheet.delete_col(col_idx)
         self.endRemoveColumns()

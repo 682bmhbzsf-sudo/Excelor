@@ -5,9 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QColor, QFont, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
     QColorDialog,
     QFileDialog,
     QInputDialog,
@@ -24,6 +25,14 @@ from PySide6.QtWidgets import (
 
 from mini_excel.charts.chart_manager import ChartSpec, build_chart_spec_from_selection
 from mini_excel.core.cell import CellDataType, FormulaError
+from mini_excel.core.clipboard import (
+    ClipboardBuffer,
+    copy_range,
+    cut_range,
+    move_range,
+    paste_clipboard,
+    paste_tsv_text,
+)
 from mini_excel.core.data_tools import (
     apply_column_filter,
     clear_all_filters,
@@ -32,8 +41,10 @@ from mini_excel.core.data_tools import (
     remove_duplicate_rows,
     sort_worksheet_rows,
 )
+from mini_excel.core.history import HistoryManager
 from mini_excel.core.style import CellStyle
 from mini_excel.core.workbook import Workbook, cell_ref, col_index_to_letter
+from mini_excel.fileio.autosave import AutosaveManager, RecoveryEntry
 from mini_excel.fileio.csv_handler import (
     CsvFormatError,
     export_sheet_to_csv,
@@ -87,13 +98,17 @@ class MainWindow(QMainWindow):
     def __init__(self, initial_file: Path | None = None) -> None:
         super().__init__()
         self.workbook = Workbook()
+        self.history = HistoryManager(max_steps=50)
+        self._clipboard_buffer: ClipboardBuffer | None = None
+        self.autosave = AutosaveManager()
+        self._autosave_dirty = False
         self._syncing_format_actions = False
         self._print_settings = PrintSettings()
         self._find_dialog: FindDialog | None = None
         self._find_matches: list[tuple[int, int, int]] = []
         self._find_cursor: int = -1
 
-        self.model = SpreadsheetModel(self.workbook, self)
+        self.model = SpreadsheetModel(self.workbook, history=self.history, parent=self)
         self.view = SpreadsheetView(self.model, self)
         self.chart_panel = ChartPanel(self)
         self.chart_panel.setVisible(False)
@@ -108,10 +123,16 @@ class MainWindow(QMainWindow):
         self._create_toolbar()
         self._connect_signals()
 
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setInterval(60_000)
+        self._autosave_timer.timeout.connect(self._run_autosave)
+        self._autosave_timer.start()
+
         if initial_file is not None:
             self.open_file_path(initial_file)
         else:
             self._sync_after_workbook_change()
+            QTimer.singleShot(0, self._check_crash_recovery)
 
     def _setup_ui(self) -> None:
         self.resize(1280, 800)
@@ -159,17 +180,6 @@ class MainWindow(QMainWindow):
             }
             """
         )
-
-    def _add_planned_action(
-        self,
-        menu: Any,
-        label: str,
-        step_label: str,
-    ) -> None:
-        action = QAction(f"{label} ({step_label})", self)
-        action.setEnabled(False)
-        action.setStatusTip(f"Fonctionnalité prévue à {step_label.lower()}.")
-        menu.addAction(action)
 
     def _create_actions_and_menus(self) -> None:
         menubar = self.menuBar()
@@ -246,6 +256,39 @@ class MainWindow(QMainWindow):
         # Menu Édition
         edit_menu = menubar.addMenu("&Édition")
 
+        self.action_undo = QAction("Annuler", self)
+        self.action_undo.setShortcut(QKeySequence.StandardKey.Undo)
+        self.action_undo.setEnabled(False)
+        self.action_undo.triggered.connect(self.undo)
+        edit_menu.addAction(self.action_undo)
+
+        self.action_redo = QAction("Rétablir", self)
+        self.action_redo.setShortcuts(
+            [QKeySequence.StandardKey.Redo, QKeySequence("Ctrl+Shift+Z")]
+        )
+        self.action_redo.setEnabled(False)
+        self.action_redo.triggered.connect(self.redo)
+        edit_menu.addAction(self.action_redo)
+
+        edit_menu.addSeparator()
+
+        self.action_cut = QAction("Couper", self)
+        self.action_cut.setShortcut(QKeySequence.StandardKey.Cut)
+        self.action_cut.triggered.connect(self._cut_selection)
+        edit_menu.addAction(self.action_cut)
+
+        self.action_copy = QAction("Copier", self)
+        self.action_copy.setShortcut(QKeySequence.StandardKey.Copy)
+        self.action_copy.triggered.connect(self._copy_selection)
+        edit_menu.addAction(self.action_copy)
+
+        self.action_paste = QAction("Coller", self)
+        self.action_paste.setShortcut(QKeySequence.StandardKey.Paste)
+        self.action_paste.triggered.connect(self._paste_at_selection)
+        edit_menu.addAction(self.action_paste)
+
+        edit_menu.addSeparator()
+
         self.action_edit_cell = QAction("Modifier la cellule", self)
         self.action_edit_cell.setShortcut(QKeySequence(Qt.Key.Key_F2))
         self.action_edit_cell.triggered.connect(self.view.edit_current_cell)
@@ -268,10 +311,6 @@ class MainWindow(QMainWindow):
         self.action_find.setShortcut(QKeySequence.StandardKey.Find)
         self.action_find.triggered.connect(self._open_find_dialog)
         edit_menu.addAction(self.action_find)
-
-        edit_menu.addSeparator()
-        self._add_planned_action(edit_menu, "Annuler / Rétablir", "Étape 6")
-        self._add_planned_action(edit_menu, "Copier / Couper / Coller", "Étape 6")
 
         # Menu Affichage
         view_menu = menubar.addMenu("&Affichage")
@@ -432,6 +471,15 @@ class MainWindow(QMainWindow):
         )
 
         format_menu.addSeparator()
+        self.action_merge_cells = QAction("Fusionner les cellules", self)
+        self.action_merge_cells.triggered.connect(self._merge_selected_cells)
+        format_menu.addAction(self.action_merge_cells)
+
+        self.action_unmerge_cells = QAction("Scinder les cellules", self)
+        self.action_unmerge_cells.triggered.connect(self._unmerge_selected_cells)
+        format_menu.addAction(self.action_unmerge_cells)
+
+        format_menu.addSeparator()
         self.action_clear_formatting = QAction("Effacer la mise en forme", self)
         self.action_clear_formatting.triggered.connect(self._clear_formatting)
         format_menu.addAction(self.action_clear_formatting)
@@ -471,7 +519,7 @@ class MainWindow(QMainWindow):
 
         # Menu Aide
         help_menu = menubar.addMenu("Ai&de")
-        self.action_roadmap = QAction("Fonctionnalités disponibles (Étape 5)", self)
+        self.action_roadmap = QAction("Fonctionnalités disponibles (v1.0)", self)
         self.action_roadmap.triggered.connect(self._show_step_status)
         help_menu.addAction(self.action_roadmap)
 
@@ -487,6 +535,15 @@ class MainWindow(QMainWindow):
         self.main_toolbar.addAction(self.action_new)
         self.main_toolbar.addAction(self.action_open)
         self.main_toolbar.addAction(self.action_save)
+        self.main_toolbar.addSeparator()
+
+        self.main_toolbar.addAction(self.action_undo)
+        self.main_toolbar.addAction(self.action_redo)
+        self.main_toolbar.addSeparator()
+
+        self.main_toolbar.addAction(self.action_copy)
+        self.main_toolbar.addAction(self.action_cut)
+        self.main_toolbar.addAction(self.action_paste)
         self.main_toolbar.addSeparator()
 
         # Mise en forme rapide
@@ -544,8 +601,20 @@ class MainWindow(QMainWindow):
 
     def _connect_signals(self) -> None:
         self.model.sheetModified.connect(self._on_workbook_modified)
+        self.model.historyChanged.connect(self._update_undo_redo_actions)
         self.view.geometryModified.connect(self._on_workbook_modified)
         self.view.activeCellChanged.connect(self._on_active_cell_changed)
+        self.view.copyRequested.connect(self._copy_selection)
+        self.view.cutRequested.connect(self._cut_selection)
+        self.view.pasteRequested.connect(self._paste_at_selection)
+        self.view.mergeRequested.connect(self._merge_selected_cells)
+        self.view.unmergeRequested.connect(self._unmerge_selected_cells)
+        self.view.formatRequested.connect(self._open_format_dialog)
+        self.view.insertRowRequested.connect(self._insert_row_at_cursor)
+        self.view.deleteRowRequested.connect(self._delete_row_at_cursor)
+        self.view.insertColRequested.connect(self._insert_col_at_cursor)
+        self.view.deleteColRequested.connect(self._delete_col_at_cursor)
+        self.view.rangeMoveRequested.connect(self._move_range_by_drag)
 
         self.formula_bar.commitRequested.connect(self._on_formula_bar_commit)
         self.formula_bar.cancelRequested.connect(lambda: self.view.setFocus())
@@ -563,8 +632,10 @@ class MainWindow(QMainWindow):
 
     def _on_workbook_modified(self) -> None:
         self.workbook.modified = True
+        self._autosave_dirty = True
         self._update_window_title()
         self.chart_panel.refresh()
+        self._update_undo_redo_actions()
         r, c = self.workbook.active_sheet.active_cell
         self._on_active_cell_changed(r, c)
 
@@ -573,11 +644,26 @@ class MainWindow(QMainWindow):
         dirty = " *" if self.workbook.modified else ""
         self.setWindowTitle(f"Mini-Excel — {name}{dirty}")
 
+    def _update_undo_redo_actions(self) -> None:
+        self.action_undo.setEnabled(self.history.can_undo)
+        self.action_undo.setText(
+            f"Annuler ({self.history.undo_description})"
+            if self.history.can_undo
+            else "Annuler"
+        )
+        self.action_redo.setEnabled(self.history.can_redo)
+        self.action_redo.setText(
+            f"Rétablir ({self.history.redo_description})"
+            if self.history.can_redo
+            else "Rétablir"
+        )
+
     def _sync_after_workbook_change(self) -> None:
         sheet = self.workbook.active_sheet
         self.model.set_workbook(self.workbook)
         self.view.apply_sheet_dimensions(sheet)
         self.view.sync_hidden_rows(sheet)
+        self.view.sync_merged_cells(sheet)
         self.chart_panel.set_worksheet(sheet)
         if sheet.charts and not self.chart_panel.isVisible():
             self.action_toggle_charts.setChecked(True)
@@ -585,6 +671,7 @@ class MainWindow(QMainWindow):
             [s.name for s in self.workbook.sheets],
             self.workbook.active_sheet_index,
         )
+        self._update_undo_redo_actions()
         self._update_window_title()
         r, c = sheet.active_cell
         self._on_active_cell_changed(r, c)
@@ -769,6 +856,9 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard_if_modified():
             return
         self.workbook = Workbook()
+        self.history.clear()
+        self._autosave_dirty = False
+        self.autosave.clear_recovery()
         self._sync_after_workbook_change()
         self.statusBar().showMessage("Nouveau classeur créé.", 3000)
 
@@ -795,6 +885,8 @@ class MainWindow(QMainWindow):
                 QMessageBox.critical(self, "Erreur d'import XLSX", str(exc))
                 return
             self.workbook = loaded
+            self.history.clear()
+            self._autosave_dirty = False
             self._sync_after_workbook_change()
             self._show_compat_warnings("Importation XLSX", warnings)
             self.statusBar().showMessage(f"Classeur Excel importé : {path.name}", 4000)
@@ -807,6 +899,8 @@ class MainWindow(QMainWindow):
                 QMessageBox.critical(self, "Erreur d'import CSV", str(exc))
                 return
             self.workbook = loaded
+            self.history.clear()
+            self._autosave_dirty = False
             self._sync_after_workbook_change()
             self.statusBar().showMessage(f"Fichier CSV importé : {path.name}", 4000)
             return
@@ -817,6 +911,8 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Erreur d'ouverture", str(exc))
             return
         self.workbook = loaded
+        self.history.clear()
+        self._autosave_dirty = False
         self._sync_after_workbook_change()
         self.statusBar().showMessage(f"Classeur ouvert : {path.name}", 4000)
 
@@ -848,6 +944,8 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Erreur d'import XLSX", str(exc))
             return
         self.workbook = loaded
+        self.history.clear()
+        self._autosave_dirty = False
         self._sync_after_workbook_change()
         self._show_compat_warnings("Importation XLSX", warnings)
         self.statusBar().showMessage(f"XLSX importé : {Path(file_path).name}", 4000)
@@ -896,6 +994,8 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Erreur d'import CSV", str(exc))
             return
         self.workbook = loaded
+        self.history.clear()
+        self._autosave_dirty = False
         self._sync_after_workbook_change()
         msg = warnings[0] if warnings else f"CSV importé : {Path(file_path).name}"
         self.statusBar().showMessage(msg, 5000)
@@ -994,6 +1094,8 @@ class MainWindow(QMainWindow):
         except NativeFormatError as exc:
             QMessageBox.critical(self, "Erreur d'enregistrement", str(exc))
             return False
+        self._autosave_dirty = False
+        self.autosave.clear_recovery()
         self._update_window_title()
         self.statusBar().showMessage(f"Enregistré sous : {target.name}", 4000)
         return True
@@ -1006,12 +1108,15 @@ class MainWindow(QMainWindow):
         self.model.set_worksheet(sheet)
         self.view.apply_sheet_dimensions(sheet)
         self.view.sync_hidden_rows(sheet)
+        self.view.sync_merged_cells(sheet)
         self.chart_panel.set_worksheet(sheet)
         r, c = sheet.active_cell
         self._on_active_cell_changed(r, c)
 
     def _add_sheet(self) -> None:
+        self.history.record(self.workbook, "Ajouter une feuille")
         self.workbook.add_sheet()
+        self._autosave_dirty = True
         self._sync_after_workbook_change()
         self.statusBar().showMessage(f"Feuille '{self.workbook.active_sheet.name}' ajoutée.", 3000)
 
@@ -1027,17 +1132,22 @@ class MainWindow(QMainWindow):
         )
         if not ok:
             return
+        self.history.record(self.workbook, "Renommer la feuille")
         try:
             self.workbook.rename_sheet(index, new_name)
         except ValueError as exc:
+            self.history.undo(self.workbook)
             QMessageBox.warning(self, "Nom invalide", str(exc))
             return
+        self._autosave_dirty = True
         self._sync_after_workbook_change()
 
     def _duplicate_sheet(self, index: int) -> None:
         if not 0 <= index < len(self.workbook.sheets):
             return
+        self.history.record(self.workbook, "Dupliquer la feuille")
         copied = self.workbook.duplicate_sheet(index)
+        self._autosave_dirty = True
         self._sync_after_workbook_change()
         self.statusBar().showMessage(f"Feuille '{copied.name}' créée.", 3000)
 
@@ -1059,12 +1169,17 @@ class MainWindow(QMainWindow):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
+        self.history.record(self.workbook, "Supprimer la feuille")
         self.workbook.remove_sheet(index)
+        self._autosave_dirty = True
         self._sync_after_workbook_change()
         self.statusBar().showMessage(f"Feuille '{sheet_name}' supprimée.", 3000)
 
     def _move_sheet(self, from_index: int, to_index: int) -> None:
+        self.history.record(self.workbook, "Déplacer la feuille")
         self.workbook.move_sheet(from_index, to_index)
+        self._autosave_dirty = True
+        self._update_undo_redo_actions()
         self._update_window_title()
 
     def _insert_row_at_cursor(self) -> None:
@@ -1072,6 +1187,7 @@ class MainWindow(QMainWindow):
         row = idx.row() if idx.isValid() else 0
         self.model.insert_row(row)
         self.view.apply_sheet_dimensions(self.workbook.active_sheet)
+        self.view.sync_merged_cells(self.workbook.active_sheet)
 
     def _delete_row_at_cursor(self) -> None:
         idx = self.view.currentIndex()
@@ -1084,12 +1200,14 @@ class MainWindow(QMainWindow):
             )
             return
         self.view.apply_sheet_dimensions(self.workbook.active_sheet)
+        self.view.sync_merged_cells(self.workbook.active_sheet)
 
     def _insert_col_at_cursor(self) -> None:
         idx = self.view.currentIndex()
         col = idx.column() if idx.isValid() else 0
         self.model.insert_col(col)
         self.view.apply_sheet_dimensions(self.workbook.active_sheet)
+        self.view.sync_merged_cells(self.workbook.active_sheet)
 
     def _delete_col_at_cursor(self) -> None:
         idx = self.view.currentIndex()
@@ -1102,6 +1220,169 @@ class MainWindow(QMainWindow):
             )
             return
         self.view.apply_sheet_dimensions(self.workbook.active_sheet)
+        self.view.sync_merged_cells(self.workbook.active_sheet)
+
+    # ------------------------------------------------------------------
+    # Historique, presse-papiers, fusions et sauvegarde automatique (Étape 6)
+    # ------------------------------------------------------------------
+
+    def undo(self) -> None:
+        """Annule la dernière opération du classeur."""
+        desc = self.history.undo(self.workbook)
+        if desc is None:
+            return
+        self._autosave_dirty = True
+        self._sync_after_workbook_change()
+        self.statusBar().showMessage(f"Annulé : {desc}", 3000)
+
+    def redo(self) -> None:
+        """Rétablit la dernière opération annulée."""
+        desc = self.history.redo(self.workbook)
+        if desc is None:
+            return
+        self._autosave_dirty = True
+        self._sync_after_workbook_change()
+        self.statusBar().showMessage(f"Rétabli : {desc}", 3000)
+
+    def _copy_selection(self) -> None:
+        r1, c1, r2, c2 = self.view.selected_bounding_box()
+        buf = copy_range(self.workbook, r1, c1, r2, c2)
+        self._clipboard_buffer = buf
+        QApplication.clipboard().setText(buf.tsv_text)
+        self.statusBar().showMessage(
+            f"Copié : {cell_ref(r1, c1)}:{cell_ref(r2, c2)}", 2500
+        )
+
+    def _cut_selection(self) -> None:
+        r1, c1, r2, c2 = self.view.selected_bounding_box()
+        buf = cut_range(self.workbook, r1, c1, r2, c2)
+        self._clipboard_buffer = buf
+        QApplication.clipboard().setText(buf.tsv_text)
+        self.statusBar().showMessage(
+            f"Coupé : {cell_ref(r1, c1)}:{cell_ref(r2, c2)}", 2500
+        )
+
+    def _paste_at_selection(self) -> None:
+        r1, c1, r2, c2 = self.view.selected_bounding_box()
+        sys_text = QApplication.clipboard().text()
+        use_internal = (
+            self._clipboard_buffer is not None
+            and sys_text == self._clipboard_buffer.tsv_text
+        )
+
+        if use_internal and self._clipboard_buffer is not None:
+            self.history.record(self.workbook, "Coller")
+            touched = paste_clipboard(self.workbook, self._clipboard_buffer, r1, c1, r2, c2)
+        elif sys_text:
+            self.history.record(self.workbook, "Coller texte")
+            touched = paste_tsv_text(self.workbook, sys_text, r1, c1)
+        else:
+            return
+
+        if touched:
+            self._autosave_dirty = True
+            self.model.refresh_all()
+            self.chart_panel.refresh()
+            self._update_undo_redo_actions()
+            self._update_window_title()
+            r, c = self.workbook.active_sheet.active_cell
+            self._on_active_cell_changed(r, c)
+            self.statusBar().showMessage(
+                f"Collé à partir de {cell_ref(r1, c1)}.", 2500
+            )
+
+    def _move_range_by_drag(
+        self,
+        src_r1: int,
+        src_c1: int,
+        src_r2: int,
+        src_c2: int,
+        dst_r1: int,
+        dst_c1: int,
+    ) -> None:
+        self.history.record(self.workbook, "Déplacer la plage")
+        move_range(self.workbook, src_r1, src_c1, src_r2, src_c2, dst_r1, dst_c1)
+        self._autosave_dirty = True
+        self.model.refresh_all()
+        self.chart_panel.refresh()
+        self._update_undo_redo_actions()
+        self._update_window_title()
+        self.view.setCurrentIndex(self.model.index(dst_r1, dst_c1))
+        self.statusBar().showMessage(
+            f"Plage déplacée vers {cell_ref(dst_r1, dst_c1)}.", 3000
+        )
+
+    def _merge_selected_cells(self) -> None:
+        r1, c1, r2, c2 = self.view.selected_bounding_box()
+        if r1 == r2 and c1 == c2:
+            self.statusBar().showMessage(
+                "Sélectionnez au moins deux cellules pour fusionner.", 3000
+            )
+            return
+        self.history.record(self.workbook, "Fusionner les cellules")
+        if self.workbook.active_sheet.merge_cells(r1, c1, r2, c2):
+            self.workbook.modified = True
+            self._autosave_dirty = True
+            self.model.refresh_all()
+            self.view.sync_merged_cells(self.workbook.active_sheet)
+            self._update_undo_redo_actions()
+            self._update_window_title()
+            self.statusBar().showMessage(
+                f"Cellules fusionnées : {cell_ref(r1, c1)}:{cell_ref(r2, c2)}.", 3000
+            )
+
+    def _unmerge_selected_cells(self) -> None:
+        r1, c1, r2, c2 = self.view.selected_bounding_box()
+        sheet = self.workbook.active_sheet
+        self.history.record(self.workbook, "Scinder les cellules")
+        removed = sheet.unmerge_cells(r1, c1, r2, c2)
+        if removed == 0:
+            self.history.undo(self.workbook)
+            return
+        self.workbook.modified = True
+        self._autosave_dirty = True
+        self.view.sync_merged_cells(sheet)
+        self._update_undo_redo_actions()
+        self._update_window_title()
+        self.statusBar().showMessage(f"{removed} fusion(s) scindée(s).", 3000)
+
+    def _run_autosave(self) -> None:
+        if not self.workbook.modified or not self._autosave_dirty:
+            return
+        try:
+            self.autosave.save_recovery(self.workbook)
+            self._autosave_dirty = False
+            self.statusBar().showMessage("Sauvegarde automatique effectuée.", 2000)
+        except Exception:
+            pass
+
+    def _check_crash_recovery(self) -> None:
+        entries: list[RecoveryEntry] = self.autosave.list_orphaned_recoveries()
+        if not entries:
+            return
+        latest = max(entries, key=lambda e: e.saved_at)
+        origin = latest.original_path or "Classeur sans titre"
+        reply = QMessageBox.question(
+            self,
+            "Récupération de session",
+            f"Une sauvegarde automatique non fermée a été trouvée :\n\n"
+            f"• Document : {origin}\n"
+            f"• Enregistrée le : {latest.saved_at[:19].replace('T', ' ')} UTC\n\n"
+            "Voulez-vous restaurer ce classeur ?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            try:
+                self.workbook = self.autosave.restore_recovery(latest)
+                self.history.clear()
+                self._autosave_dirty = True
+                self._sync_after_workbook_change()
+                self.statusBar().showMessage("Classeur restauré depuis la sauvegarde automatique.", 5000)
+            except NativeFormatError as exc:
+                QMessageBox.warning(self, "Récupération impossible", str(exc))
+        for entry in entries:
+            self.autosave.discard_recovery(entry)
 
     # ------------------------------------------------------------------
     # Fonctions avancées (Étape 5) : tri, filtres, recherche, doublons, graphiques, MFC
@@ -1132,6 +1413,7 @@ class MainWindow(QMainWindow):
         start_row = (r1 + 1 if has_header else r1) if multi_row_sel else (1 if has_header else 0)
         end_row = r2 if multi_row_sel else None
 
+        self.history.record(self.workbook, "Trier les données")
         moved = sort_worksheet_rows(
             sheet,
             key_col,
@@ -1142,9 +1424,11 @@ class MainWindow(QMainWindow):
         )
         self.workbook.recalculate_all()
         self.workbook.modified = True
+        self._autosave_dirty = True
         self.model.refresh_all()
         self.view.sync_hidden_rows(sheet)
         self.chart_panel.refresh()
+        self._update_undo_redo_actions()
         self._update_window_title()
         self.statusBar().showMessage(f"Tri terminé ({moved} ligne(s) déplacée(s)).", 4000)
 
@@ -1152,6 +1436,7 @@ class MainWindow(QMainWindow):
         sheet = self.workbook.active_sheet
         idx = self.view.currentIndex()
         key_col = idx.column() if idx.isValid() else 0
+        self.history.record(self.workbook, "Tri rapide")
         moved = sort_worksheet_rows(
             sheet,
             key_col,
@@ -1161,9 +1446,11 @@ class MainWindow(QMainWindow):
         )
         self.workbook.recalculate_all()
         self.workbook.modified = True
+        self._autosave_dirty = True
         self.model.refresh_all()
         self.view.sync_hidden_rows(sheet)
         self.chart_panel.refresh()
+        self._update_undo_redo_actions()
         self._update_window_title()
         sens = "croissant" if ascending else "décroissant"
         self.statusBar().showMessage(
@@ -1284,6 +1571,7 @@ class MainWindow(QMainWindow):
                 "Sélectionnez au moins une colonne pour détecter les doublons.",
             )
             return
+        self.history.record(self.workbook, "Supprimer les doublons")
         removed = remove_duplicate_rows(
             sheet,
             key_cols,
@@ -1292,10 +1580,15 @@ class MainWindow(QMainWindow):
         if removed > 0:
             self.workbook.recalculate_all()
             self.workbook.modified = True
+            self._autosave_dirty = True
             self.model.refresh_all()
             self.view.sync_hidden_rows(sheet)
+            self.view.sync_merged_cells(sheet)
             self.chart_panel.refresh()
+            self._update_undo_redo_actions()
             self._update_window_title()
+        else:
+            self.history.undo(self.workbook)
         QMessageBox.information(
             self,
             "Suppression des doublons",
@@ -1315,12 +1608,15 @@ class MainWindow(QMainWindow):
         dlg = ChartDialog(default_spec, self)
         if dlg.exec() != dlg.DialogCode.Accepted:
             return
+        self.history.record(self.workbook, "Ajouter un graphique")
         spec = dlg.chart_spec()
         sheet.charts.append(spec)
         self.workbook.modified = True
+        self._autosave_dirty = True
         self.chart_panel.set_worksheet(sheet)
         self.chart_panel.chart_selector.setCurrentIndex(len(sheet.charts) - 1)
         self.action_toggle_charts.setChecked(True)
+        self._update_undo_redo_actions()
         self._update_window_title()
         self.statusBar().showMessage(f"Graphique '{spec.title}' ajouté.", 4000)
 
@@ -1331,10 +1627,13 @@ class MainWindow(QMainWindow):
         dlg = ChartDialog(sheet.charts[index], self)
         if dlg.exec() != dlg.DialogCode.Accepted:
             return
+        self.history.record(self.workbook, "Modifier le graphique")
         sheet.charts[index] = dlg.chart_spec()
         self.workbook.modified = True
+        self._autosave_dirty = True
         self.chart_panel.set_worksheet(sheet)
         self.chart_panel.chart_selector.setCurrentIndex(index)
+        self._update_undo_redo_actions()
         self._update_window_title()
 
     def _delete_chart(self, index: int) -> None:
@@ -1351,9 +1650,12 @@ class MainWindow(QMainWindow):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
+        self.history.record(self.workbook, "Supprimer le graphique")
         sheet.charts.pop(index)
         self.workbook.modified = True
+        self._autosave_dirty = True
         self.chart_panel.set_worksheet(sheet)
+        self._update_undo_redo_actions()
         self._update_window_title()
 
     def _open_conditional_format_dialog(self) -> None:
@@ -1362,37 +1664,43 @@ class MainWindow(QMainWindow):
         dlg = ConditionalFormatDialog(sheet.conditional_formats, bbox, self)
         if dlg.exec() != dlg.DialogCode.Accepted:
             return
+        self.history.record(self.workbook, "Mise en forme conditionnelle")
         sheet.conditional_formats = dlg.rules()
         self.workbook.modified = True
+        self._autosave_dirty = True
         self.model.refresh_all()
+        self._update_undo_redo_actions()
         self._update_window_title()
         self.statusBar().showMessage("Règles de mise en forme conditionnelle mises à jour.", 4000)
 
     def _show_step_status(self) -> None:
         QMessageBox.information(
             self,
-            "Étape 5 — Fonctions avancées",
-            "Disponible dès maintenant :\n"
-            "• Socle PySide6, multi-feuilles et format natif .mxl\n"
-            "• Moteur de formules indépendant (14 fonctions, dépendances, cycles)\n"
+            "Mini-Excel v1.0 — Fonctionnalités complètes",
+            "Toutes les fonctionnalités sont actives :\n"
+            "• Socle PySide6, multi-feuilles, fusions de cellules et format natif .mxl\n"
+            "• Moteur de formules indépendant sans eval() (14 fonctions, références $, cycles)\n"
             "• Mise en forme complète + mise en forme conditionnelle (MFC)\n"
-            "• Import / Export XLSX, CSV, PDF et impression\n"
+            "• Import / Export .xlsx, .csv, export .pdf, aperçu et impression\n"
             "• Tri cohérent par ligne, filtres sur colonnes, recherche (Ctrl+F), doublons\n"
-            "• Graphiques Matplotlib (colonnes, barres, courbes, secteurs) intégrés\n\n"
-            "Prochaine étape (Étape 6) : annuler/rétablir, copier-coller, autosave et lanceur Debian.",
+            "• Graphiques Matplotlib (colonnes, barres, courbes, secteurs) intégrés\n"
+            "• Annuler/Rétablir (Ctrl+Z/Y), Copier/Couper/Coller de plages, Alt+glisser\n"
+            "• Sauvegarde automatique et récupération après incident",
         )
 
     def _show_about(self) -> None:
         QMessageBox.about(
             self,
             "À propos de Mini-Excel",
-            "<h3>Mini-Excel (Étape 5)</h3>"
-            "<p>Tableur de bureau autonome léger conçu en Python 3 et PySide6.</p>"
+            "<h3>Mini-Excel v1.0</h3>"
+            "<p>Tableur de bureau autonome léger conçu en Python 3 et PySide6 pour Linux Debian 13.</p>"
             "<p>Formats pris en charge : <code>.mxl</code>, <code>.xlsx</code>, <code>.csv</code>, <code>.pdf</code>.</p>",
         )
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         if self._confirm_discard_if_modified():
+            self._autosave_timer.stop()
+            self.autosave.clear_recovery()
             event.accept()
         else:
             event.ignore()

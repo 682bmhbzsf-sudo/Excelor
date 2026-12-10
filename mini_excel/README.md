@@ -9,7 +9,7 @@
 ![OpenPyXL](https://img.shields.io/badge/Excel-OpenPyXL-217346?style=for-the-badge&logo=microsoftexcel&logoColor=white)
 ![Matplotlib](https://img.shields.io/badge/Graphiques-Matplotlib-11557C?style=for-the-badge)
 ![Debian](https://img.shields.io/badge/OS-Debian%2013-A81D33?style=for-the-badge&logo=debian&logoColor=white)
-![Status](https://img.shields.io/badge/Étape-5%20%3A%20Fonctions%20avancées-0EA5E9?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-1.0%20%E2%80%94%20Finalis%C3%A9-16A34A?style=for-the-badge)
 
 </div>
 
@@ -17,12 +17,13 @@
 
 ## ✨ Présentation
 
-**Mini-Excel** est un tableur de bureau local inspiré d'Excel, conçu en Python 3 et PySide6 pour fonctionner sur **Linux Debian 13** sans connexion Internet obligatoire.
+**Mini-Excel** est un tableur de bureau local inspiré d'Excel, conçu en Python 3 et PySide6 pour fonctionner quotidiennement sur **Linux Debian 13** sans connexion Internet obligatoire.
 
 ### 🎯 Points forts
-- ⚡ **Grille virtualisée & rapide** : `QTableView` + `QAbstractTableModel` + stockage clairsemé (*sparse*).
+- ⚡ **Grille virtualisée & rapide** : `QTableView` + `QAbstractTableModel` + stockage clairsemé (*sparse*), fusion de cellules et menu contextuel.
+- ↩️ **Productivité quotidienne** : **Annuler / Rétablir** multi-niveaux (`Ctrl+Z` / `Ctrl+Y`), **Copier / Couper / Coller** de plages avec décalage relatif des formules, déplacement par `Alt + Glisser-déposer` et **sauvegarde automatique** avec récupération après incident.
 - 🔒 **Moteur de formules sûr** : parseur AST récursif descendant écrit en Python pur (**sans `eval()`**) avec graphe de dépendances incrémental.
-- 🎨 **Mise en forme complète** : polices, couleurs, bordures, alignements, formats monétaires/pourcentages/dates/personnalisés et **mise en forme conditionnelle**.
+- 🎨 **Mise en forme complète** : polices, couleurs, bordures, alignements, fusion de cellules, formats monétaires/pourcentages/dates/personnalisés et **mise en forme conditionnelle**.
 - 📊 **Analyse & visualisation** : tri multi-types cohérent par ligne, filtres par colonne, recherche (`Ctrl+F`), suppression des doublons et **graphiques Matplotlib** intégrés aux feuilles.
 - 📂 **Interopérabilité bureautique** : format natif `.mxl` (ZIP + JSON atomique), import/export `.xlsx`, `.csv`, export `.pdf` et impression.
 
@@ -37,7 +38,7 @@
 | **3** | 🎨 **Présentation** | ✅ Terminé | Polices, couleurs, bordures, alignements, formats monétaire / pourcentage / date / personnalisé |
 | **4** | 📂 **Compatibilité bureautique** | ✅ Terminé | Import/Export `.xlsx` (OpenPyXL), `.csv`, export PDF, aperçu & impression |
 | **5** | 📈 **Fonctions avancées** | ✅ Terminé | Tri cohérent, filtres sur colonnes, recherche `Ctrl+F`, doublons, graphiques Matplotlib, MFC |
-| **6** | 🚀 **Finalisation** | ⏳ À venir | Annuler/Rétablir (`Ctrl+Z`/`Y`), copier-coller de plages, autosave, lanceur Debian `.desktop` |
+| **6** | 🚀 **Finalisation** | ✅ Terminé | Annuler/Rétablir (`Ctrl+Z`/`Y`), copier/couper/coller, fusions, autosave/récupération, lanceur Debian `.desktop` |
 
 ---
 
@@ -62,12 +63,14 @@
 
 ---
 
-## 📈 Fonctions avancées (Étape 5)
+## 🚀 Fonctions avancées & productivité
 
-- 🔽 **Tri & filtres** : tri alphabétique ou numérique (croissant/décroissant) préservant l'intégrité des lignes, filtres par colonne masquant les lignes non correspondantes, réinitialisation instantanée.
-- 🔎 **Recherche & doublons** : recherche (`Ctrl+F`) avec navigation et options de casse/cellule entière ; suppression des lignes en double sur les colonnes choisies.
-- 📊 **Graphiques intégrés (Matplotlib)** : graphiques **Colonnes**, **Barres**, **Courbes** et **Secteurs**, avec titre, séries, catégories et légende, sauvegardés dans le `.mxl`.
-- ✨ **Mise en forme conditionnelle (MFC)** : règles dynamiques (`>`, `>=`, `<`, `<=`, `=`, `<>`, `entre`, `contient`) appliquant couleurs et styles automatiquement.
+- ↩️ **Historique complet** : annulation et rétablissement (`Ctrl+Z` / `Ctrl+Y`, jusqu'à 50 actions) couvrant saisies, mises en forme, fusions, tris, doublons, graphiques et feuilles.
+- 📋 **Presse-papiers de plages** : `Copier` (`Ctrl+C`), `Couper` (`Ctrl+X`), `Coller` (`Ctrl+V`) avec décalage des références relatives, remplissage de plage et compatibilité TSV système ; déplacement rapide par `Alt + Glisser-déposer`.
+- 🔗 **Fusion de cellules** : fusionner / scinder des plages rectangulaires (`Format -> Fusionner / Scinder`) avec persistance dans `.mxl`.
+- 🛡️ **Sauvegarde automatique & récupération** : instantané automatique toutes les 60 secondes dans `~/.local/share/Mini-Excel/recovery` et proposition de restauration après arrêt brutal.
+- 🔽 **Tri, filtres, recherche & doublons** : tri alphabétique ou numérique cohérent par ligne, filtres par colonne, recherche (`Ctrl+F`) et dédoublonnage.
+- 📊 **Graphiques Matplotlib & MFC** : graphiques **Colonnes**, **Barres**, **Courbes** et **Secteurs** intégrés + règles dynamiques de mise en forme conditionnelle.
 
 ---
 
@@ -76,42 +79,51 @@
 ```text
 mini_excel/
 ├── main.py                         🚀 Point d'entrée PySide6
+├── run_mini_excel.sh               ▶️ Script de lancement direct
 ├── requirements.txt                📦 Dépendances Python
 ├── README.md                       📘 Documentation
+├── packaging/                      🐧 Intégration bureau Debian 13
+│   ├── mini-excel.desktop          🖥️ Lanceur Freedesktop
+│   ├── mini-excel.svg              🎨 Icône vectorielle
+│   └── install_debian.sh           ⚙️ Script d'installation utilisateur
 ├── core/                           🧠 Logique métier (sans dépendance Qt)
 │   ├── cell.py                     ▫️ Cellule, typage & erreurs
-│   ├── worksheet.py                📋 Feuille clairsemée (lignes, filtres, MFC, graphiques)
+│   ├── worksheet.py                📋 Feuille clairsemée (fusions, filtres, MFC, graphiques)
 │   ├── workbook.py                 📚 Classeur & coordonnées Excel
 │   ├── formula_parser.py           🔍 Lexer + Parseur AST sécurisé (sans eval)
 │   ├── formula_engine.py           ⚙️ Registre extensible & 14 fonctions
 │   ├── calculation.py              🕸️ Graphe de dépendances & recalcul ciblé
 │   ├── style.py                    🎨 Styles & formateur numérique/date
 │   ├── conditional_format.py       ✨ Règles de mise en forme conditionnelle
-│   └── data_tools.py               🔽 Tri cohérent, filtres, recherche & doublons
+│   ├── data_tools.py               🔽 Tri cohérent, filtres, recherche & doublons
+│   ├── clipboard.py                📋 Copier / Couper / Coller & décalage de formules
+│   └── history.py                  ↩️ Historique Annuler / Rétablir
 ├── charts/                         📊 Visualisation
 │   └── chart_manager.py            📈 Modèles de graphiques & rendu Matplotlib
 ├── fileio/                         💾 Persistance & compatibilité
 │   ├── native_format.py            🗜️ Format natif .mxl (ZIP + JSON atomique)
+│   ├── autosave.py                 🛡️ Sauvegarde automatique & récupération
 │   ├── xlsx_helpers.py             🔁 Traduction formules/formats Excel
 │   ├── import_xlsx.py              📥 Importation .xlsx (OpenPyXL)
 │   ├── export_xlsx.py              📤 Exportation .xlsx (OpenPyXL)
 │   ├── csv_handler.py              📄 Import/Export CSV
 │   └── pdf_export.py               🖨️ Export PDF, aperçu & impression
 ├── ui/                             🖥️ Interface graphique PySide6
-│   ├── spreadsheet_model.py        🔌 QAbstractTableModel (styles, MFC, calculs)
-│   ├── spreadsheet_view.py         🪟 QTableView (lignes masquées, raccourcis)
+│   ├── spreadsheet_model.py        🔌 QAbstractTableModel (styles, MFC, historique)
+│   ├── spreadsheet_view.py         🪟 QTableView (fusions, menu contextuel, Alt+glisser)
 │   ├── cell_delegate.py            🖌️ Rendu des bordures personnalisées
 │   ├── chart_panel.py              📊 Panneau de graphiques intégré à la feuille
 │   ├── dialogs.py                  🎛️ Dialogues Format, CSV, PDF, Tri, Filtre, MFC, Graphique
 │   ├── formula_bar.py              ✍️ Barre d'adresse & formule
 │   ├── sheet_tabs.py               📑 Onglets multi-feuilles
-│   └── main_window.py              🏠 Fenêtre principale, menus & barre d'outils
+│   └── main_window.py              🏠 Fenêtre principale, menus, barre d'outils & autosave
 └── tests/                          🧪 Suite de tests automatisés
     ├── test_step1_core.py
     ├── test_step2_formulas.py
     ├── test_step3_formatting.py
     ├── test_step4_fileio.py
-    └── test_step5_advanced.py
+    ├── test_step5_advanced.py
+    └── test_step6_final.py
 ```
 
 ---
@@ -120,11 +132,13 @@ mini_excel/
 
 | Raccourci | Action | Raccourci | Action |
 | :--- | :--- | :--- | :--- |
-| `Ctrl + N` | 🆕 Nouveau classeur | `Ctrl + B` | **Gras** |
-| `Ctrl + O` | 📂 Ouvrir (`.mxl`) | `Ctrl + I` | *Italique* |
-| `Ctrl + S` | 💾 Enregistrer | `Ctrl + U` | Souligné |
-| `Ctrl + Maj + S` | 💾 Enregistrer sous | `Ctrl + 1` | 🎨 Format de cellule |
-| `Ctrl + P` | 🖨️ Imprimer | `Ctrl + F` | 🔎 Rechercher |
+| `Ctrl + N` | 🆕 Nouveau classeur | `Ctrl + Z` | ↩️ Annuler |
+| `Ctrl + O` | 📂 Ouvrir (`.mxl`) | `Ctrl + Y` / `Ctrl + Maj + Z` | ↪️ Rétablir |
+| `Ctrl + S` | 💾 Enregistrer | `Ctrl + C` | 📋 Copier |
+| `Ctrl + Maj + S` | 💾 Enregistrer sous | `Ctrl + X` | ✂️ Couper |
+| `Ctrl + P` | 🖨️ Imprimer | `Ctrl + V` | 📌 Coller |
+| `Ctrl + F` | 🔎 Rechercher | `Ctrl + 1` | 🎨 Format de cellule |
+| `Ctrl + B` / `I` / `U` | **G** / *I* / S | `Alt + Glisser` | 🔀 Déplacer une plage |
 | `F2` | ✏️ Modifier la cellule | `Suppr` | 🧹 Effacer le contenu |
 
 ---
@@ -136,17 +150,12 @@ mini_excel/
 sudo apt update
 sudo apt install -y python3 python3-venv python3-pip libegl1 libxkbcommon-x11-0 libxcb-cursor0
 
-# 2. Environnement virtuel et dépendances Python
-cd mini_excel
-python3 -m venv .venv
-source .venv/bin/activate
-pip install --upgrade pip
-pip install -r requirements.txt
-cd ..
+# 2. Installation complète (environnement virtuel + lanceur .desktop + icône)
+bash mini_excel/packaging/install_debian.sh
 
-# 3. Lancer Mini-Excel
-python3 -m mini_excel.main
+# Ou lancement direct depuis le dépôt :
+bash mini_excel/run_mini_excel.sh
 
-# 4. Lancer les tests automatisés
-pytest -v mini_excel/tests
+# 3. Lancer la suite complète de tests automatisés
+python3 -m unittest discover -s mini_excel/tests -v
 ```

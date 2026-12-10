@@ -2,6 +2,15 @@
 
 from .calculation import CalculationEngine
 from .cell import Cell, CellDataType, FormulaError, parse_input_value
+from .clipboard import (
+    ClipboardBuffer,
+    cells_to_tsv,
+    copy_range,
+    cut_range,
+    move_range,
+    paste_clipboard,
+    paste_tsv_text,
+)
 from .conditional_format import (
     VALID_CF_OPERATORS,
     ConditionalRule,
@@ -17,7 +26,8 @@ from .data_tools import (
     sort_worksheet_rows,
 )
 from .formula_engine import FormulaEngine, FunctionRegistry
-from .formula_parser import FormulaSyntaxError, parse_formula
+from .formula_parser import FormulaSyntaxError, parse_formula, shift_formula_by_offset
+from .history import HistoryManager
 from .style import BUILTIN_NUMBER_FORMATS, CellStyle, format_cell_value
 from .workbook import Workbook, cell_ref, col_index_to_letter, letter_to_col_index
 from .worksheet import Worksheet
@@ -28,26 +38,35 @@ __all__ = [
     "Cell",
     "CellDataType",
     "CellStyle",
+    "ClipboardBuffer",
     "ConditionalRule",
     "FormulaEngine",
     "FormulaError",
     "FormulaSyntaxError",
     "FunctionRegistry",
+    "HistoryManager",
     "VALID_CF_OPERATORS",
     "Workbook",
     "Worksheet",
     "apply_column_filter",
     "cell_ref",
+    "cells_to_tsv",
     "clear_all_filters",
     "col_index_to_letter",
+    "copy_range",
+    "cut_range",
     "distinct_column_values",
     "evaluate_conditional_overrides",
     "find_cells",
     "format_cell_value",
     "letter_to_col_index",
+    "move_range",
     "parse_formula",
     "parse_input_value",
+    "paste_clipboard",
+    "paste_tsv_text",
     "recompute_hidden_rows",
     "remove_duplicate_rows",
+    "shift_formula_by_offset",
     "sort_worksheet_rows",
 ]

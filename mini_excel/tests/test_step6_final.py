@@ -1,0 +1,197 @@
+"""Tests automatisés de l'étape 6 : Undo/Redo, Copier/Couper/Coller, Fusions et Autosave.
+
+Compatible avec pytest et python3 -m unittest.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+from mini_excel.core.clipboard import (
+    copy_range,
+    cut_range,
+    move_range,
+    paste_clipboard,
+    paste_tsv_text,
+)
+from mini_excel.core.formula_parser import shift_formula_by_offset
+from mini_excel.core.history import HistoryManager
+from mini_excel.core.workbook import Workbook
+from mini_excel.fileio.autosave import AutosaveManager
+from mini_excel.fileio.native_format import load_workbook, save_workbook
+
+
+class TestHistoryUndoRedo(unittest.TestCase):
+    def test_undo_redo_with_formula_recalculation_and_redo_reset(self) -> None:
+        wb = Workbook("Budget")
+        history = HistoryManager(max_steps=3)
+
+        wb.set_cell_input(0, 0, 10)
+        wb.set_cell_input(1, 0, "=A1*2")
+        self.assertEqual(wb.active_sheet.get_cell(1, 0).value, 20)
+
+        history.record(wb, "Modifier A1")
+        wb.set_cell_input(0, 0, 25)
+        self.assertEqual(wb.active_sheet.get_cell(1, 0).value, 50)
+
+        history.record(wb, "Ajouter feuille")
+        wb.add_sheet("Annexe")
+        self.assertEqual(len(wb.sheets), 2)
+
+        desc1 = history.undo(wb)
+        self.assertEqual(desc1, "Ajouter feuille")
+        self.assertEqual(len(wb.sheets), 1)
+        self.assertEqual(wb.active_sheet.get_cell(1, 0).value, 50)
+
+        desc2 = history.undo(wb)
+        self.assertEqual(desc2, "Modifier A1")
+        self.assertEqual(wb.active_sheet.get_cell(0, 0).value, 10)
+        self.assertEqual(wb.active_sheet.get_cell(1, 0).value, 20)
+
+        self.assertTrue(history.can_redo)
+        self.assertEqual(history.redo(wb), "Modifier A1")
+        self.assertEqual(wb.active_sheet.get_cell(0, 0).value, 25)
+        self.assertEqual(wb.active_sheet.get_cell(1, 0).value, 50)
+
+        # Une nouvelle modification efface la pile Rétablir
+        history.record(wb, "Nouvelle saisie")
+        wb.set_cell_input(0, 0, 100)
+        self.assertFalse(history.can_redo)
+
+    def test_history_respects_max_steps(self) -> None:
+        wb = Workbook("Pile")
+        history = HistoryManager(max_steps=2)
+        for i in range(4):
+            history.record(wb, f"Étape {i}")
+            wb.set_cell_input(0, 0, i + 1)
+
+        self.assertEqual(history.undo(wb), "Étape 3")
+        self.assertEqual(history.undo(wb), "Étape 2")
+        self.assertIsNone(history.undo(wb))
+
+
+class TestClipboardAndFormulaShifting(unittest.TestCase):
+    def test_shift_formula_by_offset_respects_absolute_mixed_and_ref_errors(self) -> None:
+        self.assertEqual(
+            shift_formula_by_offset("=A1+$B$1+C$1+$D1", row_delta=2, col_delta=1),
+            "=B3+$B$1+D$1+$D3",
+        )
+        self.assertEqual(
+            shift_formula_by_offset("=A1+5", row_delta=-1, col_delta=0),
+            "=#REF!+5",
+        )
+
+    def test_copy_paste_fill_cut_and_move_range(self) -> None:
+        wb = Workbook("Calculs")
+        wb.set_cell_input(0, 0, 10)
+        wb.set_cell_input(0, 1, 100)
+        wb.set_cell_input(1, 0, 20)
+        wb.set_cell_input(2, 0, 30)
+        wb.set_cell_input(0, 2, "=A1+$B$1")
+        wb.apply_style([(0, 2)], bold=True, bg_color="#dcfce7")
+        wb.apply_number_format([(0, 2)], "currency_eur")
+
+        # Copier C1 et coller sur la sélection C2:C3 (remplissage avec décalage)
+        buf = copy_range(wb, 0, 2, 0, 2)
+        paste_clipboard(wb, buf, 1, 2, 2, 2)
+
+        self.assertEqual(wb.active_sheet.get_edit_text(1, 2), "=A2+$B$1")
+        self.assertEqual(wb.active_sheet.get_cell(1, 2).value, 120)
+        self.assertEqual(wb.active_sheet.get_edit_text(2, 2), "=A3+$B$1")
+        self.assertEqual(wb.active_sheet.get_cell(2, 2).value, 130)
+        self.assertTrue(wb.active_sheet.get_cell(2, 2).style.get("bold"))
+        self.assertEqual(wb.active_sheet.get_cell(2, 2).number_format, "currency_eur")
+
+        # Couper C1:C3 et coller en D1
+        cut_buf = cut_range(wb, 0, 2, 2, 2)
+        paste_clipboard(wb, cut_buf, 0, 3)
+        self.assertIsNone(wb.active_sheet.get_cell(0, 2))
+        self.assertEqual(wb.active_sheet.get_cell(0, 3).value, 110)
+        self.assertEqual(wb.active_sheet.get_cell(2, 3).value, 130)
+
+        # Déplacement (glisser-déposer) D1:D3 -> E2
+        move_range(wb, 0, 3, 2, 3, 1, 4)
+        self.assertIsNone(wb.active_sheet.get_cell(0, 3))
+        self.assertEqual(wb.active_sheet.get_cell(1, 4).value, 110)
+        self.assertEqual(wb.active_sheet.get_cell(3, 4).value, 130)
+
+        # Collage TSV externe
+        paste_tsv_text(wb, "Paris\t42\nLyon\t58", 5, 0)
+        self.assertEqual(wb.active_sheet.get_display_text(5, 0), "Paris")
+        self.assertEqual(wb.active_sheet.get_cell(5, 1).value, 42)
+        self.assertEqual(wb.active_sheet.get_cell(6, 1).value, 58)
+
+
+class TestMergedCellsAndAutosave(unittest.TestCase):
+    def test_merge_unmerge_shift_and_mxl_roundtrip(self) -> None:
+        wb = Workbook("Rapport")
+        ws = wb.active_sheet
+        wb.set_cell_input(0, 1, "Titre principal")
+        self.assertTrue(ws.merge_cells(0, 0, 0, 3))
+        # La valeur de B1 est déplacée en haut à gauche (A1)
+        self.assertEqual(ws.get_display_text(0, 0), "Titre principal")
+        self.assertEqual(ws.merged_range_at(0, 2), (0, 0, 0, 3))
+
+        # Insertion d'une ligne au-dessus -> décale la fusion vers la ligne 1
+        ws.insert_row(0)
+        self.assertEqual(ws.merged_ranges, [(1, 0, 1, 3)])
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "merged.mxl"
+            save_workbook(wb, path)
+            reopened = load_workbook(path)
+            self.assertEqual(reopened.active_sheet.merged_ranges, [(1, 0, 1, 3)])
+            self.assertEqual(
+                reopened.active_sheet.unmerge_cells(1, 1, 1, 1),
+                1,
+            )
+            self.assertEqual(reopened.active_sheet.merged_ranges, [])
+
+    def test_autosave_crash_recovery_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            rec_dir = Path(tmp_dir) / "recovery"
+            # Simule une session qui plante (ne nettoie pas ses fichiers)
+            crashed_mgr = AutosaveManager(recovery_dir=rec_dir, session_id="crashed_sess")
+            wb = Workbook("Urgent")
+            wb.file_path = Path(tmp_dir) / "mon_fichier.mxl"
+            wb.set_cell_input(0, 0, "Donnée critique")
+            wb.set_cell_input(0, 1, "=10+5")
+            wb.modified = True
+
+            crashed_mgr.save_recovery(wb)
+            # save_recovery ne doit ni altérer file_path ni effacer modified
+            self.assertEqual(wb.file_path, Path(tmp_dir) / "mon_fichier.mxl")
+            self.assertTrue(wb.modified)
+
+            # Force un PID inexistant dans les métadonnées pour simuler un crash
+            meta = json.loads(crashed_mgr.meta_path.read_text(encoding="utf-8"))
+            meta["pid"] = 999999
+            crashed_mgr.meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+            # Nouvelle session au redémarrage
+            new_mgr = AutosaveManager(recovery_dir=rec_dir, session_id=f"{os.getpid()}_live")
+            orphans = new_mgr.list_orphaned_recoveries(ignore_live_pids=True)
+            self.assertEqual(len(orphans), 1)
+            restored = new_mgr.restore_recovery(orphans[0])
+            self.assertEqual(restored.active_sheet.get_display_text(0, 0), "Donnée critique")
+            self.assertEqual(restored.active_sheet.get_cell(0, 1).value, 15)
+            self.assertEqual(restored.file_path, Path(tmp_dir) / "mon_fichier.mxl")
+            self.assertTrue(restored.modified)
+
+            new_mgr.discard_recovery(orphans[0])
+            self.assertEqual(new_mgr.list_orphaned_recoveries(), [])
+
+            # Fermeture propre supprime le fichier de session courante
+            new_mgr.save_recovery(restored)
+            self.assertTrue(new_mgr.recovery_path.exists())
+            new_mgr.clear_recovery()
+            self.assertFalse(new_mgr.recovery_path.exists())
+            self.assertFalse(new_mgr.meta_path.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

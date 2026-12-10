@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from mini_excel.ui.main_window import MainWindow
@@ -16,7 +17,12 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication([sys.argv[0], *args])
     app.setApplicationName("Mini-Excel")
     app.setOrganizationName("Mini-Excel")
+    app.setDesktopFileName("mini-excel")
     app.setStyle("Fusion")
+
+    icon_path = Path(__file__).resolve().parent / "packaging" / "mini-excel.svg"
+    if icon_path.exists():
+        app.setWindowIcon(QIcon(str(icon_path)))
 
     initial_file = Path(args[0]) if args else None
     window = MainWindow(initial_file=initial_file)

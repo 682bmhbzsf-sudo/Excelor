@@ -539,3 +539,51 @@ def shift_formula_references(
         return formula
     pieces.append(src[last_pos:])
     return "=" + "".join(pieces)
+
+
+def shift_formula_by_offset(
+    formula: str,
+    row_delta: int,
+    col_delta: int,
+) -> str:
+    """Décale les références relatives/mixtes d'une formule lors d'un copier-coller.
+
+    - Les références absolues ($A ou $1) restent figées sur l'axe verrouillé.
+    - Un décalage produisant des coordonnées négatives devient '#REF!'.
+    """
+    if (row_delta == 0 and col_delta == 0) or not formula.strip().startswith("="):
+        return formula
+
+    try:
+        tokens = tokenize(formula)
+    except FormulaSyntaxError:
+        return formula
+
+    src = formula.strip()[1:]
+    pieces: list[str] = []
+    last_pos = 0
+
+    for tok in tokens:
+        if tok.kind != TokenType.CELL_REF:
+            continue
+
+        ref = parse_cell_ref_token(tok.value)
+        new_row = ref.row if ref.row_abs else ref.row + row_delta
+        new_col = ref.col if ref.col_abs else ref.col + col_delta
+        invalidated = new_row < 0 or new_col < 0
+
+        if new_row != ref.row or new_col != ref.col or invalidated:
+            pieces.append(src[last_pos : tok.position])
+            if invalidated:
+                pieces.append("#REF!")
+            else:
+                col_prefix = "$" if ref.col_abs else ""
+                row_prefix = "$" if ref.row_abs else ""
+                pieces.append(f"{col_prefix}{_col_to_letters(new_col)}{row_prefix}{new_row + 1}")
+            last_pos = tok.position + len(tok.value)
+
+    if last_pos == 0:
+        return formula
+    pieces.append(src[last_pos:])
+    return "=" + "".join(pieces)
+

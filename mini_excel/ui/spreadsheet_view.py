@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import QItemSelection, Qt, Signal
-from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableView
+from PySide6.QtGui import QContextMenuEvent, QKeyEvent, QMouseEvent
+from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QMenu, QTableView
 
 from mini_excel.core.worksheet import Worksheet
 from mini_excel.ui.cell_delegate import CellBorderDelegate
@@ -14,14 +14,26 @@ from mini_excel.ui.spreadsheet_model import SpreadsheetModel
 
 
 class SpreadsheetView(QTableView):
-    """Grille principale de Mini-Excel avec redimensionnement et raccourcis."""
+    """Grille principale de Mini-Excel avec redimensionnement, fusions et raccourcis."""
 
     activeCellChanged = Signal(int, int)
     geometryModified = Signal()
+    copyRequested = Signal()
+    cutRequested = Signal()
+    pasteRequested = Signal()
+    mergeRequested = Signal()
+    unmergeRequested = Signal()
+    formatRequested = Signal()
+    insertRowRequested = Signal()
+    deleteRowRequested = Signal()
+    insertColRequested = Signal()
+    deleteColRequested = Signal()
+    rangeMoveRequested = Signal(int, int, int, int, int, int)
 
     def __init__(self, model: SpreadsheetModel, parent: Any = None) -> None:
         super().__init__(parent)
         self._syncing_headers = False
+        self._drag_source_box: tuple[int, int, int, int] | None = None
 
         self.setModel(model)
         self.setItemDelegate(CellBorderDelegate(self))
@@ -156,6 +168,15 @@ class SpreadsheetView(QTableView):
         for r in range(limit):
             self.setRowHidden(r, r in worksheet.hidden_rows)
 
+    def sync_merged_cells(self, worksheet: Worksheet) -> None:
+        """Synchronise les plages fusionnées sur la vue QTableView."""
+        self.clearSpans()
+        for r1, c1, r2, c2 in worksheet.merged_ranges:
+            row_span = max(1, r2 - r1 + 1)
+            col_span = max(1, c2 - c1 + 1)
+            if row_span > 1 or col_span > 1:
+                self.setSpan(r1, c1, row_span, col_span)
+
     def clear_selection(self) -> bool:
         """Efface le contenu des cellules sélectionnées."""
         model = self.model()
@@ -167,6 +188,85 @@ class SpreadsheetView(QTableView):
             if current.isValid():
                 indexes = [current]
         return model.clear_indexes(indexes)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and (event.modifiers() & Qt.KeyboardModifier.AltModifier)
+            and self.state() != QAbstractItemView.State.EditingState
+        ):
+            idx = self.indexAt(event.position().toPoint())
+            if idx.isValid():
+                box = self.selected_bounding_box()
+                r1, c1, r2, c2 = box
+                if r1 <= idx.row() <= r2 and c1 <= idx.column() <= c2:
+                    self._drag_source_box = box
+                else:
+                    self._drag_source_box = (idx.row(), idx.column(), idx.row(), idx.column())
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self._drag_source_box is not None:
+            src_r1, src_c1, src_r2, src_c2 = self._drag_source_box
+            self._drag_source_box = None
+            self.unsetCursor()
+            dst_idx = self.indexAt(event.position().toPoint())
+            if dst_idx.isValid() and (dst_idx.row() != src_r1 or dst_idx.column() != src_c1):
+                self.rangeMoveRequested.emit(
+                    src_r1,
+                    src_c1,
+                    src_r2,
+                    src_c2,
+                    dst_idx.row(),
+                    dst_idx.column(),
+                )
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802
+        menu = QMenu(self)
+        act_cut = menu.addAction("Couper\tCtrl+X")
+        act_copy = menu.addAction("Copier\tCtrl+C")
+        act_paste = menu.addAction("Coller\tCtrl+V")
+        menu.addSeparator()
+        act_clear = menu.addAction("Effacer le contenu\tSuppr")
+        act_fmt = menu.addAction("Format de cellule...\tCtrl+1")
+        menu.addSeparator()
+        act_merge = menu.addAction("Fusionner les cellules")
+        act_unmerge = menu.addAction("Scinder les cellules")
+        menu.addSeparator()
+        act_ins_r = menu.addAction("Insérer une ligne")
+        act_del_r = menu.addAction("Supprimer la ligne")
+        act_ins_c = menu.addAction("Insérer une colonne")
+        act_del_c = menu.addAction("Supprimer la colonne")
+
+        chosen = menu.exec(event.globalPos())
+        if chosen == act_cut:
+            self.cutRequested.emit()
+        elif chosen == act_copy:
+            self.copyRequested.emit()
+        elif chosen == act_paste:
+            self.pasteRequested.emit()
+        elif chosen == act_clear:
+            self.clear_selection()
+        elif chosen == act_fmt:
+            self.formatRequested.emit()
+        elif chosen == act_merge:
+            self.mergeRequested.emit()
+        elif chosen == act_unmerge:
+            self.unmergeRequested.emit()
+        elif chosen == act_ins_r:
+            self.insertRowRequested.emit()
+        elif chosen == act_del_r:
+            self.deleteRowRequested.emit()
+        elif chosen == act_ins_c:
+            self.insertColRequested.emit()
+        elif chosen == act_del_c:
+            self.deleteColRequested.emit()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if self.state() != QAbstractItemView.State.EditingState:

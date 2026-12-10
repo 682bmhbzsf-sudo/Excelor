@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Mini-Excel
+GenericName=Tableur
+Comment=Tableur de bureau autonome léger pour Linux Debian
+Exec=mini-excel %F
+Icon=mini-excel
+Terminal=false
+Categories=Office;Spreadsheet;
+MimeType=application/x-mini-excel;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;text/csv;
+StartupNotify=true
+Keywords=tableur;excel;feuille;calcul;csv;xlsx;
