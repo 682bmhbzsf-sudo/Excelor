@@ -15,19 +15,32 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFontComboBox,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
     QSpinBox,
+    QSplitter,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from mini_excel.charts.chart_manager import CHART_TYPES, ChartSpec
 from mini_excel.core.cell import CellScalar
+from mini_excel.core.conditional_format import VALID_CF_OPERATORS, ConditionalRule
+from mini_excel.core.formula_engine import (
+    FunctionDoc,
+    FunctionRegistry,
+    create_default_registry,
+)
+from mini_excel.core.formula_parser import FormulaSyntaxError, parse_cell_ref_token
 from mini_excel.core.style import BUILTIN_NUMBER_FORMATS, CellStyle, format_cell_value
+from mini_excel.core.workbook import cell_ref
 from mini_excel.fileio.csv_handler import CsvOptions
 from mini_excel.fileio.pdf_export import PrintSettings
 
@@ -882,5 +895,207 @@ class ConditionalFormatDialog(QDialog):
 
     def rules(self) -> list[ConditionalRule]:
         return self._rules
+
+
+class FunctionBrowserDialog(QDialog):
+    """Catalogue interactif des fonctions disponibles avec syntaxe, aide et insertion."""
+
+    def __init__(
+        self,
+        registry: FunctionRegistry | None = None,
+        initial_query: str = "",
+        parent: Any = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Catalogue des fonctions (fx)")
+        self.resize(780, 500)
+        self._registry = registry or create_default_registry()
+        self._chosen_action: tuple[str, str] | None = None
+
+        layout = QVBoxLayout(self)
+
+        # Barre de recherche et filtre par catégorie
+        top_row = QHBoxLayout()
+        self.search_edit = QLineEdit(initial_query)
+        self.search_edit.setPlaceholderText(
+            "Rechercher une fonction, un alias (SUM, IF...) ou un mot-clé..."
+        )
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(self._refresh_list)
+
+        self.category_combo = QComboBox()
+        self.category_combo.addItem("Toutes les catégories", "Toutes")
+        categories = sorted({doc.category for doc in self._registry.list_docs()})
+        for cat in categories:
+            self.category_combo.addItem(cat, cat)
+        self.category_combo.currentIndexChanged.connect(self._refresh_list)
+
+        top_row.addWidget(QLabel("Rechercher :"))
+        top_row.addWidget(self.search_edit, stretch=1)
+        top_row.addWidget(QLabel("Catégorie :"))
+        top_row.addWidget(self.category_combo)
+        layout.addLayout(top_row)
+
+        # Panneau liste + fiche détaillée
+        splitter = QSplitter(Qt.Orientation.Horizontal, self)
+
+        self.func_list = QListWidget()
+        self.func_list.currentItemChanged.connect(self._on_selection_changed)
+        self.func_list.itemDoubleClicked.connect(lambda _item: self._insert_template())
+        splitter.addWidget(self.func_list)
+
+        detail_frame = QFrame()
+        detail_frame.setFrameShape(QFrame.Shape.StyledPanel)
+        detail_frame.setStyleSheet("QFrame { background-color: #ffffff; border-radius: 4px; }")
+        detail_layout = QVBoxLayout(detail_frame)
+        detail_layout.setContentsMargins(14, 14, 14, 14)
+        detail_layout.setSpacing(8)
+
+        self.title_label = QLabel("")
+        title_font = QFont()
+        title_font.setPointSize(14)
+        title_font.setBold(True)
+        self.title_label.setFont(title_font)
+
+        self.meta_label = QLabel("")
+        self.meta_label.setStyleSheet("color: #475569; font-size: 12px;")
+
+        lbl_syn = QLabel("Syntaxe :")
+        lbl_syn.setStyleSheet("font-weight: 600; color: #0f172a;")
+        self.signature_label = QLabel("")
+        self.signature_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.signature_label.setWordWrap(True)
+        self.signature_label.setStyleSheet(
+            "background-color: #f1f5f9; border: 1px solid #cbd5e1; "
+            "border-radius: 4px; padding: 8px; font-family: monospace; color: #0f172a;"
+        )
+
+        lbl_desc = QLabel("Description :")
+        lbl_desc.setStyleSheet("font-weight: 600; color: #0f172a;")
+        self.summary_label = QLabel("")
+        self.summary_label.setWordWrap(True)
+
+        self.details_label = QLabel("")
+        self.details_label.setWordWrap(True)
+        self.details_label.setStyleSheet("color: #334155;")
+
+        lbl_ex = QLabel("Exemple :")
+        lbl_ex.setStyleSheet("font-weight: 600; color: #0f172a;")
+        self.example_label = QLabel("")
+        self.example_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.example_label.setWordWrap(True)
+        self.example_label.setStyleSheet(
+            "background-color: #ecfdf5; border: 1px solid #a7f3d0; "
+            "border-radius: 4px; padding: 8px; font-family: monospace; color: #065f46;"
+        )
+
+        hint_note = QLabel(
+            "Astuce : séparez les arguments par « ; » et les plages par « : » (ex. B2:B10)."
+        )
+        hint_note.setWordWrap(True)
+        hint_note.setStyleSheet("color: #64748b; font-size: 11px;")
+
+        detail_layout.addWidget(self.title_label)
+        detail_layout.addWidget(self.meta_label)
+        detail_layout.addWidget(lbl_syn)
+        detail_layout.addWidget(self.signature_label)
+        detail_layout.addWidget(lbl_desc)
+        detail_layout.addWidget(self.summary_label)
+        detail_layout.addWidget(self.details_label)
+        detail_layout.addWidget(lbl_ex)
+        detail_layout.addWidget(self.example_label)
+        detail_layout.addStretch(1)
+        detail_layout.addWidget(hint_note)
+
+        splitter.addWidget(detail_frame)
+        splitter.setSizes([310, 440])
+        layout.addWidget(splitter, stretch=1)
+
+        # Boutons d'action
+        btn_row = QHBoxLayout()
+        self.btn_insert = QPushButton("Insérer la fonction")
+        self.btn_insert.setDefault(True)
+        self.btn_insert.clicked.connect(self._insert_template)
+
+        self.btn_example = QPushButton("Insérer l'exemple")
+        self.btn_example.clicked.connect(self._insert_example)
+
+        btn_close = QPushButton("Fermer")
+        btn_close.clicked.connect(self.reject)
+
+        btn_row.addWidget(self.btn_insert)
+        btn_row.addWidget(self.btn_example)
+        btn_row.addStretch(1)
+        btn_row.addWidget(btn_close)
+        layout.addLayout(btn_row)
+
+        self._refresh_list()
+
+    def _refresh_list(self) -> None:
+        query = self.search_edit.text()
+        category = str(self.category_combo.currentData())
+        docs = self._registry.search_docs(query=query, category=category)
+
+        self.func_list.clear()
+        for doc in docs:
+            item = QListWidgetItem(f"{doc.name}  —  {doc.summary}")
+            item.setData(Qt.ItemDataRole.UserRole, doc)
+            self.func_list.addItem(item)
+
+        if self.func_list.count() > 0:
+            self.func_list.setCurrentRow(0)
+        else:
+            self._show_doc(None)
+
+    def _on_selection_changed(
+        self,
+        current: QListWidgetItem | None,
+        _previous: QListWidgetItem | None,
+    ) -> None:
+        doc = current.data(Qt.ItemDataRole.UserRole) if current is not None else None
+        self._show_doc(doc)
+
+    def _show_doc(self, doc: FunctionDoc | None) -> None:
+        has_doc = doc is not None
+        self.btn_insert.setEnabled(has_doc)
+        self.btn_example.setEnabled(has_doc)
+        if doc is None:
+            self.title_label.setText("Aucune fonction correspondante")
+            self.meta_label.setText("")
+            self.signature_label.setText("-")
+            self.summary_label.setText("Essayez un autre mot-clé ou sélectionnez « Toutes les catégories ».")
+            self.details_label.setText("")
+            self.example_label.setText("-")
+            return
+
+        self.title_label.setText(doc.name)
+        alias_txt = f"  •  Alias : {', '.join(doc.aliases)}" if doc.aliases else ""
+        self.meta_label.setText(f"Catégorie : {doc.category}{alias_txt}")
+        self.signature_label.setText(doc.signature)
+        self.summary_label.setText(doc.summary)
+        self.details_label.setText(doc.details)
+        self.example_label.setText(doc.example)
+
+    def _current_doc(self) -> FunctionDoc | None:
+        item = self.func_list.currentItem()
+        return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+
+    def _insert_template(self) -> None:
+        doc = self._current_doc()
+        if doc is None:
+            return
+        self._chosen_action = ("template", doc.name)
+        self.accept()
+
+    def _insert_example(self) -> None:
+        doc = self._current_doc()
+        if doc is None:
+            return
+        self._chosen_action = ("example", doc.example)
+        self.accept()
+
+    def chosen_action(self) -> tuple[str, str] | None:
+        return self._chosen_action
+
 
 

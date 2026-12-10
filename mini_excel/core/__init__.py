@@ -25,7 +25,12 @@ from .data_tools import (
     remove_duplicate_rows,
     sort_worksheet_rows,
 )
-from .formula_engine import FormulaEngine, FunctionRegistry
+from .formula_engine import (
+    FormulaEngine,
+    FunctionDoc,
+    FunctionRegistry,
+    analyze_formula_cursor,
+)
 from .formula_parser import FormulaSyntaxError, parse_formula, shift_formula_by_offset
 from .history import HistoryManager
 from .style import BUILTIN_NUMBER_FORMATS, CellStyle, format_cell_value
@@ -43,11 +48,13 @@ __all__ = [
     "FormulaEngine",
     "FormulaError",
     "FormulaSyntaxError",
+    "FunctionDoc",
     "FunctionRegistry",
     "HistoryManager",
     "VALID_CF_OPERATORS",
     "Workbook",
     "Worksheet",
+    "analyze_formula_cursor",
     "apply_column_filter",
     "cell_ref",
     "cells_to_tsv",

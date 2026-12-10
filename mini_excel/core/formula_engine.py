@@ -76,9 +76,23 @@ BuiltinFn = Callable[..., CellScalar]
 
 
 @dataclass(frozen=True, slots=True)
+class FunctionDoc:
+    """Documentation structurée d'une fonction du moteur de calcul."""
+
+    name: str
+    category: str
+    signature: str
+    summary: str
+    details: str
+    example: str
+    aliases: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class RegisteredFunction:
     func: BuiltinFn
     lazy: bool = False
+    doc: FunctionDoc | None = None
 
 
 class FunctionRegistry:
@@ -86,19 +100,87 @@ class FunctionRegistry:
 
     def __init__(self) -> None:
         self._functions: dict[str, RegisteredFunction] = {}
+        self._docs: dict[str, FunctionDoc] = {}
 
-    def register(self, name: str, func: BuiltinFn, *, lazy: bool = False) -> None:
-        self._functions[name.upper()] = RegisteredFunction(func=func, lazy=lazy)
+    def register(
+        self,
+        name: str,
+        func: BuiltinFn,
+        *,
+        lazy: bool = False,
+        doc: FunctionDoc | None = None,
+    ) -> None:
+        key = name.upper()
+        self._functions[key] = RegisteredFunction(func=func, lazy=lazy, doc=doc)
+        if doc is not None:
+            self._docs[key] = doc
 
-    def register_aliases(self, names: list[str], func: BuiltinFn, *, lazy: bool = False) -> None:
+    def register_aliases(
+        self,
+        names: list[str],
+        func: BuiltinFn,
+        *,
+        lazy: bool = False,
+        doc: FunctionDoc | None = None,
+    ) -> None:
         for name in names:
-            self.register(name, func, lazy=lazy)
+            self.register(name, func, lazy=lazy, doc=doc)
 
     def get(self, name: str) -> RegisteredFunction | None:
         return self._functions.get(name.upper())
 
     def registered_names(self) -> list[str]:
         return sorted(self._functions.keys())
+
+    def find_doc(self, name: str) -> FunctionDoc | None:
+        """Retourne la documentation associée à une fonction ou un de ses alias."""
+        entry = self._functions.get(name.upper())
+        if entry is None:
+            return None
+        if entry.doc is not None:
+            return entry.doc
+        return FunctionDoc(
+            name=name.upper(),
+            category="Personnalisée",
+            signature=f"{name.upper()}(...)",
+            summary="Fonction personnalisée enregistrée dans le moteur.",
+            details="Aucune documentation détaillée fournie.",
+            example=f"={name.upper()}()",
+        )
+
+    def list_docs(self) -> list[FunctionDoc]:
+        """Retourne la liste triée et dédupliquée des documentations de fonctions."""
+        seen: dict[str, FunctionDoc] = {}
+        for name, entry in self._functions.items():
+            if entry.doc is not None:
+                seen[entry.doc.name] = entry.doc
+            elif name not in seen:
+                seen[name] = FunctionDoc(
+                    name=name,
+                    category="Personnalisée",
+                    signature=f"{name}(...)",
+                    summary="Fonction personnalisée enregistrée dans le moteur.",
+                    details="Aucune documentation détaillée fournie.",
+                    example=f"={name}()",
+                )
+        return sorted(seen.values(), key=lambda d: d.name)
+
+    def search_docs(self, query: str = "", category: str | None = None) -> list[FunctionDoc]:
+        """Filtre les fonctions par texte (nom, alias, description) et catégorie."""
+        docs = self.list_docs()
+        if category and category != "Toutes":
+            docs = [d for d in docs if d.category == category]
+        needle = query.strip().casefold()
+        if not needle:
+            return docs
+        matched: list[FunctionDoc] = []
+        for doc in docs:
+            haystack = " ".join(
+                [doc.name, doc.category, doc.signature, doc.summary, doc.details, *doc.aliases]
+            ).casefold()
+            if needle in haystack:
+                matched.append(doc)
+        return matched
 
 
 def _propagate_error(val: Any) -> None:
@@ -425,23 +507,297 @@ def _fn_concat(*args: EvalValue) -> str:
 
 
 def create_default_registry() -> FunctionRegistry:
-    """Crée le registre par défaut avec les 14 fonctions de Mini-Excel."""
+    """Crée le registre par défaut avec les 14 fonctions documentées de Mini-Excel."""
     reg = FunctionRegistry()
-    reg.register_aliases(["SOMME", "SUM"], _fn_somme)
-    reg.register_aliases(["MOYENNE", "AVERAGE"], _fn_moyenne)
-    reg.register("MIN", _fn_min)
-    reg.register("MAX", _fn_max)
-    reg.register_aliases(["NB", "COUNT"], _fn_nb)
-    reg.register_aliases(["NBVAL", "COUNTA"], _fn_nbval)
-    reg.register_aliases(["SI", "IF"], _fn_si_lazy, lazy=True)
-    reg.register_aliases(["ET", "AND"], _fn_et)
-    reg.register_aliases(["OU", "OR"], _fn_ou)
-    reg.register_aliases(["SOMME.SI", "SUMIF"], _fn_somme_si)
-    reg.register_aliases(["NB.SI", "COUNTIF"], _fn_nb_si)
-    reg.register_aliases(["ARRONDI", "ROUND"], _fn_arrondi)
-    reg.register_aliases(["AUJOURDHUI", "TODAY"], _fn_aujourdhui)
-    reg.register_aliases(["CONCAT", "CONCATENER", "CONCATENATE"], _fn_concat)
+    reg.register_aliases(
+        ["SOMME", "SUM"],
+        _fn_somme,
+        doc=FunctionDoc(
+            name="SOMME",
+            category="Mathématiques",
+            signature="SOMME(nombre1; [nombre2]; ...)",
+            summary="Additionne tous les nombres ou plages de cellules indiqués.",
+            details="Accepte des cellules isolées, des plages (ex: B2:B10) ou des valeurs numériques séparées par ';'. Les cellules vides ou textuelles dans une plage sont ignorées.",
+            example="=SOMME(B2:B10)",
+            aliases=("SUM",),
+        ),
+    )
+    reg.register_aliases(
+        ["MOYENNE", "AVERAGE"],
+        _fn_moyenne,
+        doc=FunctionDoc(
+            name="MOYENNE",
+            category="Statistiques",
+            signature="MOYENNE(nombre1; [nombre2]; ...)",
+            summary="Calcule la moyenne arithmétique des valeurs numériques.",
+            details="Prend en compte uniquement les nombres dans les plages. Retourne #DIV/0! si aucune valeur numérique n'est trouvée.",
+            example="=MOYENNE(C2:C20)",
+            aliases=("AVERAGE",),
+        ),
+    )
+    reg.register(
+        "MIN",
+        _fn_min,
+        doc=FunctionDoc(
+            name="MIN",
+            category="Statistiques",
+            signature="MIN(nombre1; [nombre2]; ...)",
+            summary="Renvoie la plus petite valeur numérique des arguments.",
+            details="Ignore les cellules vides ou textuelles dans les plages.",
+            example="=MIN(B2:B20)",
+        ),
+    )
+    reg.register(
+        "MAX",
+        _fn_max,
+        doc=FunctionDoc(
+            name="MAX",
+            category="Statistiques",
+            signature="MAX(nombre1; [nombre2]; ...)",
+            summary="Renvoie la plus grande valeur numérique des arguments.",
+            details="Ignore les cellules vides ou textuelles dans les plages.",
+            example="=MAX(B2:B20)",
+        ),
+    )
+    reg.register_aliases(
+        ["NB", "COUNT"],
+        _fn_nb,
+        doc=FunctionDoc(
+            name="NB",
+            category="Statistiques",
+            signature="NB(valeur1; [valeur2]; ...)",
+            summary="Compte le nombre de cellules contenant un nombre ou une date.",
+            details="Les cellules vides, booléennes ou contenant du texte ne sont pas comptées.",
+            example="=NB(A2:A20)",
+            aliases=("COUNT",),
+        ),
+    )
+    reg.register_aliases(
+        ["NBVAL", "COUNTA"],
+        _fn_nbval,
+        doc=FunctionDoc(
+            name="NBVAL",
+            category="Statistiques",
+            signature="NBVAL(valeur1; [valeur2]; ...)",
+            summary="Compte le nombre de cellules non vides (nombres, textes, dates, booléens).",
+            details="Utile pour compter le nombre de lignes renseignées dans une colonne.",
+            example="=NBVAL(A2:A20)",
+            aliases=("COUNTA",),
+        ),
+    )
+    reg.register_aliases(
+        ["SI", "IF"],
+        _fn_si_lazy,
+        lazy=True,
+        doc=FunctionDoc(
+            name="SI",
+            category="Logique",
+            signature="SI(condition; valeur_si_vrai; [valeur_si_faux])",
+            summary="Évalue une condition et renvoie une valeur selon que celle-ci est vraie ou fausse.",
+            details="Seule la branche retenue est évaluée (évaluation paresseuse). Si 'valeur_si_faux' est omis et la condition est fausse, renvoie FAUX.",
+            example='=SI(A2>100;"Oui";"Non")',
+            aliases=("IF",),
+        ),
+    )
+    reg.register_aliases(
+        ["ET", "AND"],
+        _fn_et,
+        doc=FunctionDoc(
+            name="ET",
+            category="Logique",
+            signature="ET(condition1; [condition2]; ...)",
+            summary="Renvoie VRAI si toutes les conditions sont vraies.",
+            details="Accepte des expressions logiques ou des plages de valeurs booléennes/numériques.",
+            example="=ET(A2>=10; B2<=100)",
+            aliases=("AND",),
+        ),
+    )
+    reg.register_aliases(
+        ["OU", "OR"],
+        _fn_ou,
+        doc=FunctionDoc(
+            name="OU",
+            category="Logique",
+            signature="OU(condition1; [condition2]; ...)",
+            summary="Renvoie VRAI si au moins une des conditions est vraie.",
+            details="Accepte des expressions logiques ou des plages de valeurs booléennes/numériques.",
+            example='=OU(A2="Paris"; A2="Lyon")',
+            aliases=("OR",),
+        ),
+    )
+    reg.register_aliases(
+        ["SOMME.SI", "SUMIF"],
+        _fn_somme_si,
+        doc=FunctionDoc(
+            name="SOMME.SI",
+            category="Conditionnel",
+            signature="SOMME.SI(plage_critères; critère; [plage_somme])",
+            summary="Additionne les valeurs répondant à un critère donné.",
+            details="Le critère peut être un texte (\"Paris\"), un nombre (100) ou une comparaison (\">=50\", \"<>0\"). Si 'plage_somme' est omis, la somme porte sur 'plage_critères'.",
+            example='=SOMME.SI(A2:A20;"Paris";B2:B20)',
+            aliases=("SUMIF",),
+        ),
+    )
+    reg.register_aliases(
+        ["NB.SI", "COUNTIF"],
+        _fn_nb_si,
+        doc=FunctionDoc(
+            name="NB.SI",
+            category="Conditionnel",
+            signature="NB.SI(plage; critère)",
+            summary="Compte les cellules d'une plage qui satisfont un critère.",
+            details="Supporte les comparaisons textuelles ou numériques telles que \">100\", \"<=50\", \"<>Vide\" ou \"Paris\".",
+            example='=NB.SI(B2:B20;">=100")',
+            aliases=("COUNTIF",),
+        ),
+    )
+    reg.register_aliases(
+        ["ARRONDI", "ROUND"],
+        _fn_arrondi,
+        doc=FunctionDoc(
+            name="ARRONDI",
+            category="Mathématiques",
+            signature="ARRONDI(nombre; nb_décimales)",
+            summary="Arrondit un nombre au nombre de décimales spécifié.",
+            details="'nb_décimales' peut être positif (décimales), nul (entier le plus proche) ou négatif (dizaines, centaines...).",
+            example="=ARRONDI(B2*1,2; 2)",
+            aliases=("ROUND",),
+        ),
+    )
+    reg.register_aliases(
+        ["AUJOURDHUI", "TODAY"],
+        _fn_aujourdhui,
+        doc=FunctionDoc(
+            name="AUJOURDHUI",
+            category="Date & Heure",
+            signature="AUJOURDHUI()",
+            summary="Renvoie la date courante du système.",
+            details="Ne prend aucun argument entre les parenthèses.",
+            example="=AUJOURDHUI()",
+            aliases=("TODAY",),
+        ),
+    )
+    reg.register_aliases(
+        ["CONCAT", "CONCATENER", "CONCATENATE"],
+        _fn_concat,
+        doc=FunctionDoc(
+            name="CONCAT",
+            category="Texte",
+            signature="CONCAT(texte1; [texte2]; ...)",
+            summary="Assemble plusieurs textes, cellules ou plages en une seule chaîne.",
+            details="Convertit automatiquement les nombres et dates selon leur affichage standard.",
+            example='=CONCAT(A2;" - ";B2)',
+            aliases=("CONCATENER", "CONCATENATE"),
+        ),
+    )
     return reg
+
+
+def analyze_formula_cursor(
+    formula_text: str,
+    cursor_pos: int | None = None,
+    registry: FunctionRegistry | None = None,
+) -> dict[str, Any]:
+    """Analyse la position du curseur dans une formule pour afficher aide et suggestions.
+
+    Retourne un dictionnaire contenant :
+    - `is_formula` : bool
+    - `mode` : 'none' | 'prefix' | 'call'
+    - `prefix` : préfixe saisi en majuscules
+    - `token_start` : indice de début du préfixe à remplacer
+    - `suggestions` : list[FunctionDoc]
+    - `active_doc` : FunctionDoc | None (fonction englobante au curseur)
+    - `arg_index` : int (index 0-indexé de l'argument courant)
+    """
+    reg = registry or create_default_registry()
+    if not formula_text.startswith("="):
+        return {
+            "is_formula": False,
+            "mode": "none",
+            "prefix": "",
+            "token_start": 0,
+            "suggestions": [],
+            "active_doc": None,
+            "arg_index": 0,
+        }
+
+    pos = len(formula_text) if cursor_pos is None else max(0, min(cursor_pos, len(formula_text)))
+    left = formula_text[:pos]
+
+    # Détermine la fonction englobante active et l'indice de l'argument (hors guillemets)
+    call_stack: list[tuple[str, int]] = []
+    in_quotes = False
+    i = 1
+    while i < len(left):
+        ch = left[i]
+        if ch == '"':
+            if in_quotes and i + 1 < len(left) and left[i + 1] == '"':
+                i += 2
+                continue
+            in_quotes = not in_quotes
+            i += 1
+            continue
+        if in_quotes:
+            i += 1
+            continue
+
+        if ch == "(":
+            # Cherche le nom de fonction juste avant '('
+            j = i - 1
+            while j >= 1 and left[j].isspace():
+                j -= 1
+            end_name = j + 1
+            while j >= 1 and (left[j].isalnum() or left[j] in "._"):
+                j -= 1
+            fn_name = left[j + 1 : end_name]
+            call_stack.append((fn_name.upper(), 0))
+        elif ch == ")" and call_stack:
+            call_stack.pop()
+        elif ch == ";" and call_stack:
+            fn_name, arg_idx = call_stack[-1]
+            call_stack[-1] = (fn_name, arg_idx + 1)
+        i += 1
+
+    active_doc: FunctionDoc | None = None
+    arg_index = 0
+    if call_stack:
+        active_name, arg_index = call_stack[-1]
+        if active_name:
+            active_doc = reg.find_doc(active_name)
+
+    # Cherche si l'utilisateur est en train de taper un nom de fonction au curseur
+    prefix = ""
+    token_start = pos
+    suggestions: list[FunctionDoc] = []
+    if not in_quotes:
+        prefix_match = re.search(r"(?:^|[=+\-*/^<>(;,\s])([A-Za-z][A-Za-z0-9._]*)$", left)
+        if prefix_match:
+            raw_prefix = prefix_match.group(1)
+            prefix = raw_prefix.upper()
+            token_start = prefix_match.start(1)
+            # Évite de suggérer pour une référence de cellule pure (ex: A1, B12)
+            if not re.fullmatch(r"[A-Za-z]{1,3}\d+", raw_prefix):
+                all_docs = reg.list_docs()
+                suggestions = [
+                    d
+                    for d in all_docs
+                    if d.name.startswith(prefix)
+                    or any(a.upper().startswith(prefix) for a in d.aliases)
+                ]
+        elif left == "=":
+            suggestions = reg.list_docs()
+            token_start = 1
+
+    mode = "prefix" if suggestions else ("call" if active_doc is not None else "none")
+    return {
+        "is_formula": True,
+        "mode": mode,
+        "prefix": prefix,
+        "token_start": token_start,
+        "suggestions": suggestions,
+        "active_doc": active_doc,
+        "arg_index": arg_index,
+    }
 
 
 class FormulaEngine:

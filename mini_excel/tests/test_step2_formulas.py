@@ -11,7 +11,12 @@ import tempfile
 import unittest
 
 from mini_excel.core.cell import FormulaError
-from mini_excel.core.formula_engine import FormulaEngine, FunctionRegistry, create_default_registry
+from mini_excel.core.formula_engine import (
+    FormulaEngine,
+    FunctionRegistry,
+    analyze_formula_cursor,
+    create_default_registry,
+)
 from mini_excel.core.formula_parser import shift_formula_references
 from mini_excel.core.workbook import Workbook
 from mini_excel.fileio.native_format import load_workbook, save_workbook
@@ -199,6 +204,57 @@ class TestDependenciesAndReferences(unittest.TestCase):
             self.assertEqual(ws.get_edit_text(2, 0), "=SOMME(A1:A2)")
             self.assertEqual(ws.get_cell(2, 0).value, 40)
             self.assertEqual(ws.get_cell(3, 0).value, "OK")
+
+
+class TestFunctionCatalogAndCursorHelper(unittest.TestCase):
+    def test_all_builtin_functions_are_documented_and_searchable(self) -> None:
+        reg = create_default_registry()
+        docs = reg.list_docs()
+        self.assertEqual(len(docs), 14)
+
+        doc_sum = reg.find_doc("sum")
+        self.assertIsNotNone(doc_sum)
+        assert doc_sum is not None
+        self.assertEqual(doc_sum.name, "SOMME")
+        self.assertIn("SUM", doc_sum.aliases)
+
+        cond_docs = reg.search_docs(category="Conditionnel")
+        self.assertEqual({d.name for d in cond_docs}, {"NB.SI", "SOMME.SI"})
+
+        if_docs = reg.search_docs(query="IF")
+        self.assertTrue(any(d.name == "SI" for d in if_docs))
+
+    def test_analyze_formula_cursor_prefix_call_and_nested_args(self) -> None:
+        reg = create_default_registry()
+
+        # Non-formule
+        plain = analyze_formula_cursor("Bonjour", 3, reg)
+        self.assertFalse(plain["is_formula"])
+
+        # Saisie d'un préfixe de fonction
+        pref = analyze_formula_cursor("=som", 4, reg)
+        self.assertEqual(pref["mode"], "prefix")
+        self.assertEqual(pref["prefix"], "SOM")
+        self.assertEqual(pref["token_start"], 1)
+        self.assertEqual([d.name for d in pref["suggestions"]], ["SOMME", "SOMME.SI"])
+
+        # Référence de cellule (ex: A1) ne doit pas déclencher d'autocomplétion de fonction
+        cell_only = analyze_formula_cursor("=A1", 3, reg)
+        self.assertEqual(cell_only["suggestions"], [])
+
+        # Détection de la fonction active et de l'index d'argument (en ignorant ';' dans guillemets)
+        in_if = analyze_formula_cursor('=SI(A1>10; "Oui;Bien"; ', None, reg)
+        self.assertEqual(in_if["mode"], "call")
+        self.assertIsNotNone(in_if["active_doc"])
+        assert in_if["active_doc"] is not None
+        self.assertEqual(in_if["active_doc"].name, "SI")
+        self.assertEqual(in_if["arg_index"], 2)
+
+        # Appel imbriqué : curseur à l'intérieur de SOMME(...)
+        nested = analyze_formula_cursor("=SI(SOMME(B1:B5", None, reg)
+        assert nested["active_doc"] is not None
+        self.assertEqual(nested["active_doc"].name, "SOMME")
+        self.assertEqual(nested["arg_index"], 0)
 
 
 if __name__ == "__main__":

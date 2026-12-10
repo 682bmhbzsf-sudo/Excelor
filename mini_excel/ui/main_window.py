@@ -73,6 +73,7 @@ from mini_excel.ui.dialogs import (
     FilterDialog,
     FindDialog,
     FormatCellsDialog,
+    FunctionBrowserDialog,
     PrintSettingsDialog,
     RemoveDuplicatesDialog,
     SortDialog,
@@ -112,7 +113,10 @@ class MainWindow(QMainWindow):
         self.view = SpreadsheetView(self.model, self)
         self.chart_panel = ChartPanel(self)
         self.chart_panel.setVisible(False)
-        self.formula_bar = FormulaBar(self)
+        self.formula_bar = FormulaBar(
+            self,
+            registry=self.workbook.calculation_engine.formula_engine.registry,
+        )
         self.sheet_tabs = SheetTabBar(self)
 
         self._status_cell_label = QLabel("A1 | Vide")
@@ -357,6 +361,11 @@ class MainWindow(QMainWindow):
         insert_menu.addAction(self.action_add_sheet)
 
         insert_menu.addSeparator()
+        self.action_insert_function = QAction("Fonction (fx)...", self)
+        self.action_insert_function.setShortcut(QKeySequence("Shift+F3"))
+        self.action_insert_function.triggered.connect(lambda: self._open_function_browser(""))
+        insert_menu.addAction(self.action_insert_function)
+
         self.action_insert_chart = QAction("Graphique...", self)
         self.action_insert_chart.triggered.connect(self._add_chart_dialog)
         insert_menu.addAction(self.action_insert_chart)
@@ -519,6 +528,10 @@ class MainWindow(QMainWindow):
 
         # Menu Aide
         help_menu = menubar.addMenu("Ai&de")
+        self.action_functions_help = QAction("Catalogue des fonctions (fx)...", self)
+        self.action_functions_help.triggered.connect(lambda: self._open_function_browser(""))
+        help_menu.addAction(self.action_functions_help)
+
         self.action_roadmap = QAction("Fonctionnalités disponibles (v1.0)", self)
         self.action_roadmap.triggered.connect(self._show_step_status)
         help_menu.addAction(self.action_roadmap)
@@ -618,6 +631,7 @@ class MainWindow(QMainWindow):
 
         self.formula_bar.commitRequested.connect(self._on_formula_bar_commit)
         self.formula_bar.cancelRequested.connect(lambda: self.view.setFocus())
+        self.formula_bar.browseFunctionsRequested.connect(self._open_function_browser)
 
         self.sheet_tabs.sheetSelected.connect(self._select_sheet)
         self.sheet_tabs.addSheetRequested.connect(self._add_sheet)
@@ -660,6 +674,9 @@ class MainWindow(QMainWindow):
 
     def _sync_after_workbook_change(self) -> None:
         sheet = self.workbook.active_sheet
+        self.formula_bar.set_registry(
+            self.workbook.calculation_engine.formula_engine.registry
+        )
         self.model.set_workbook(self.workbook)
         self.view.apply_sheet_dimensions(sheet)
         self.view.sync_hidden_rows(sheet)
@@ -1672,6 +1689,20 @@ class MainWindow(QMainWindow):
         self._update_undo_redo_actions()
         self._update_window_title()
         self.statusBar().showMessage("Règles de mise en forme conditionnelle mises à jour.", 4000)
+
+    def _open_function_browser(self, initial_query: str = "") -> None:
+        registry = self.workbook.calculation_engine.formula_engine.registry
+        dlg = FunctionBrowserDialog(registry=registry, initial_query=initial_query, parent=self)
+        if dlg.exec() != dlg.DialogCode.Accepted:
+            return
+        chosen = dlg.chosen_action()
+        if chosen is None:
+            return
+        mode, payload = chosen
+        if mode == "template":
+            self.formula_bar.insert_function_call(payload)
+        elif mode == "example":
+            self.formula_bar.insert_example(payload)
 
     def _show_step_status(self) -> None:
         QMessageBox.information(
