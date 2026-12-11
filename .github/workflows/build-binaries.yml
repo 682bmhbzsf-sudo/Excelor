@@ -1,0 +1,97 @@
+# Construit les binaires desktop de Mini-Excel pour Windows et macOS avec
+# PyInstaller sur de vrais runners, puis les attache à la release GitHub.
+#
+# Déclenchements :
+#   - manuel (workflow_dispatch) avec la version des assets (ex : 1.1.0)
+#   - poussée d'une étiquette v* (ex : v1.1.0)
+#
+# Les binaires ne sont ni signés ni notariés : Windows affichera un avertissement
+# SmartScreen et macOS demandera un clic droit → Ouvrir au premier lancement.
+name: Build desktop binaries
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version des assets (ex : 1.1.0)'
+        default: '1.1.0'
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.asset }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            sep: ';'
+            asset: windows-x64
+          - os: macos-latest
+            sep: ':'
+            asset: macos-arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install "PySide6>=6.6.0" "openpyxl>=3.1.0" "matplotlib>=3.8.0" pyinstaller
+
+      - name: Build with PyInstaller
+        run: >
+          pyinstaller --noconfirm --clean --windowed --name Mini-Excel
+          --paths .
+          --add-data "mini_excel/landing${{ matrix.sep }}mini_excel/landing"
+          --add-data "mini_excel/packaging${{ matrix.sep }}mini_excel/packaging"
+          --add-data "mini_excel/requirements.txt${{ matrix.sep }}mini_excel/requirements.txt"
+          mini_excel/main.py
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = "${{ github.event.inputs.version || github.ref_name }}".TrimStart('v')
+          Compress-Archive -Path dist/Mini-Excel -DestinationPath "Mini-Excel-$version-${{ matrix.asset }}.zip"
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          version="${{ github.event.inputs.version || github.ref_name }}"
+          version="${version#v}"
+          ditto -c -k --sequesterRsrc --keepParent dist/Mini-Excel.app "Mini-Excel-$version-${{ matrix.asset }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mini-excel-${{ matrix.asset }}
+          path: Mini-Excel-*.zip
+
+  release:
+    needs: build
+    if: ${{ always() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: artifacts
+
+      - name: Upload assets to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${{ github.event.inputs.version || github.ref_name }}"
+          case "$version" in
+            v*) tag="$version" ;;
+            *)  tag="v$version" ;;
+          esac
+          gh release upload "$tag" artifacts/*.zip --clobber --repo "${{ github.repository }}"
+          gh release view "$tag" --repo "${{ github.repository }}" --json assets \
+            --jq '.assets[].name'
