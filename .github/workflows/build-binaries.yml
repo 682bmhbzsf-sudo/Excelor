@@ -51,7 +51,7 @@ jobs:
           --paths .
           --add-data "mini_excel/landing${{ matrix.sep }}mini_excel/landing"
           --add-data "mini_excel/packaging${{ matrix.sep }}mini_excel/packaging"
-          --add-data "mini_excel/requirements.txt${{ matrix.sep }}mini_excel/requirements.txt"
+          --add-data "mini_excel/requirements.txt${{ matrix.sep }}mini_excel"
           mini_excel/main.py
 
       - name: Package (Windows)
