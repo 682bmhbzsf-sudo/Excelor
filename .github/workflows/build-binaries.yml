@@ -32,7 +32,7 @@ jobs:
           - os: windows-latest
             sep: ';'
             asset: windows-x64
-          - os: macos-latest
+          - os: macos-14
             sep: ':'
             asset: macos-arm64
     steps:
